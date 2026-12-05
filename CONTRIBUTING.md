@@ -25,7 +25,7 @@ The first intended form is **Create repository**. It is planned, not currently a
 | Topics | Optional, one per line. |
 | Team access | Optional team slugs grouped by `pull`, `triage`, `push`, `maintain`, or `admin`; teams and allowed permissions must be verified by maintainers. |
 
-The reference form assigns `octostate` and `repository` labels. Treat those as proposed labels for a future target form, not labels contributors can rely on here until maintainers configure them. Routing is label-based; this guide does not name a Project board or promise automatic Project assignment. Maintainers may place triaged requests on a configured board.
+The reference form assigns `octostate` and `repository`; those labels are not the target repository's routing convention. Classify organization requests with `organization-request` and the relevant resource label: `repository-management` for repository changes, `team-management` for team changes, `access-management` for membership and permission requests, or `organization-settings` for organization-wide settings. Maintainers apply labels during triage when submitters cannot assign them. Future request forms should follow this taxonomy. Routing remains label-based; maintainers may place triaged requests on a configured Project board, but this guide does not promise automatic Project assignment.
 
 Member invitation, team creation, and other organization-request forms are not available in this repository. Do not treat the reference repository’s forms or automation as evidence that those request types are supported here.
 
