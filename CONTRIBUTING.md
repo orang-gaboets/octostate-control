@@ -16,14 +16,14 @@ The first intended form is **Create repository**. It is planned, not currently a
 
 | Field | Planned use |
 | --- | --- |
-| Repository name | Required. |
+| Repository name | Required. The reference form allows ASCII letters, digits, dots, hyphens, and underscores; target policy must be confirmed before the form is enabled. |
 | Visibility | Required; the reference form offers `private` or `public`. Target policy must be confirmed before the form is enabled. |
 | Template repository | Required owner/name source in the reference form; target policy must be confirmed. |
 | Reason | Required explanation of the request. |
 | Description | Optional short purpose. |
 | Homepage | Optional URL. |
 | Topics | Optional, one per line. |
-| Team access | Optional team slugs grouped by `pull`, `triage`, `push`, `maintain`, or `admin`; teams and allowed permissions must be verified by maintainers. |
+| Team access | Optional existing managed team slugs, one per line, grouped by `pull`, `triage`, `push`, `maintain`, or `admin`. The reference form requires each team to appear under only one permission field; target teams and allowed permissions must be verified by maintainers. |
 
 The reference form assigns `octostate` and `repository`; those labels are not the target repository's routing convention. Classify organization requests with `organization-request` and the relevant resource label: `repository-management` for repository changes, `team-management` for team changes, `access-management` for membership and permission requests, or `organization-settings` for organization-wide settings. Maintainers apply labels during triage when submitters cannot assign them. Future request forms should follow this taxonomy. Routing remains label-based; maintainers may place triaged requests on a configured Project board, but this guide does not promise automatic Project assignment.
 
