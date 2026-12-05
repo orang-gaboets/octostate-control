@@ -31,9 +31,9 @@ Member invitation, team creation, and other organization-request forms are not a
 
 ## From request to approved change
 
-Once repository-request handling exists, maintainers will triage the request and prepare a proposal PR that shows the desired-state change. That request form and issue-to-PR automation are outside Issues #1 and #2 and are not implemented yet. A proposal PR is expected to run the planned Issue #2 configuration validation and read-only preflight, then receive human maintainer review. Preflight is not an apply. Any future live apply must run separately after merge with its own organization-write credential.
+Once repository-request handling exists, maintainers will triage the request and prepare a proposal PR that shows the desired-state change. That request form and issue-to-PR automation are outside [Issue #1](https://github.com/orang-gaboets/octostate-control/issues/1) and [Issue #2](https://github.com/orang-gaboets/octostate-control/issues/2) and are not implemented yet. A proposal PR is expected to run the planned [Issue #2](https://github.com/orang-gaboets/octostate-control/issues/2) configuration validation and read-only preflight, then receive human maintainer review. Preflight is not an apply. Any future live apply must run separately after merge with its own organization-write credential.
 
-Issue #1 separately proposes a manually triggered initial bootstrap that creates a baseline PR. It is read-only against the organization; it does not merge or apply the baseline.
+[Issue #1](https://github.com/orang-gaboets/octostate-control/issues/1) separately proposes a manually triggered initial bootstrap that creates a baseline PR. It is read-only against the organization; it does not merge or apply the baseline.
 
 ## Titles and commits
 
@@ -55,6 +55,6 @@ Use `docs` for documentation, `feat` for a requested capability, and `fix` for a
 
 - Submit changes through a PR and wait for a human maintainer review. Do not approve or merge your own change.
 - Run checks relevant to the changed files and describe what you ran. The target repository does not yet have configuration/workflow checks; do not claim planned checks have passed.
-- When workflow or configuration behavior is added, tests must cover untrusted PR changes, credential separation, stale revisions, and the read-only nature of preflight as required by Issue #2.
+- When workflow or configuration behavior is added, tests must cover untrusted PR changes, credential separation, stale revisions, and the read-only nature of preflight as required by [Issue #2](https://github.com/orang-gaboets/octostate-control/issues/2).
 - The default CODEOWNERS owner is `@orang-gaboets/octostate-control-maintainers`, currently visible with `maintain` access. After `.github/CODEOWNERS` merges, a maintainer must enable required code-owner approval in the `main` branch ruleset. This issue does not change that ruleset.
 - Approval of a PR is separate from organization apply. No issue, label, or preflight result authorizes an apply by itself.

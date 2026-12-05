@@ -18,6 +18,7 @@ These instructions apply to work in `orang-gaboets/octostate-control`. Treat org
 ## Validate and stop when uncertain
 
 - Run checks relevant to the files changed. For documentation-only edits, inspect links and cross-document consistency and run `git diff --check`. Do not claim workflows or tests exist when they have not been implemented.
+- Before implementing bootstrap or PR validation, review [Issue #1](https://github.com/orang-gaboets/octostate-control/issues/1) and [Issue #2](https://github.com/orang-gaboets/octostate-control/issues/2) for their current scope and prerequisites.
 - Before proposing workflow or configuration behavior, verify the supported Octostate release, commands, exit semantics, and resource coverage from authoritative Octostate sources. The test control repository is an example, not proof of those capabilities.
 - Stop and ask a maintainer if the request requires organization-write access, approval bypass, unclear credential permissions, unverified CLI behavior, unclear branch rules, unsupported request types, or effects that cannot be safely limited to a reviewed PR.
 - Report unsupported or inaccessible resources and unresolved prerequisites clearly. Never silently broaden scope to make a request work.
