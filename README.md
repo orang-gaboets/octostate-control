@@ -11,7 +11,7 @@ The repository currently has foundational documentation and code-owner guidance.
 | Area | Status |
 | --- | --- |
 | Desired state | `config/organization.yaml` is the planned location. It is not present yet; Issue [#1](https://github.com/orang-gaboets/octostate-control/issues/1) must verify that the selected Octostate release can generate and validate it. |
-| Initial bootstrap | Issue #1 is open. It proposes a manually triggered, maintainer-authorized workflow that discovers organization state and opens a baseline PR. Discovery is read-only; the workflow must not apply changes or merge the PR. |
+| Initial bootstrap | Issue #1 is open. It proposes a manually triggered, maintainer-authorized workflow that discovers organization state and opens a baseline PR. Before discovery or repository writes, it must verify active membership in `octostate-maintainers` for the original and rerun actors as applicable, and fail closed if authorization is uncertain. Discovery is read-only; the workflow must not apply changes or merge the PR. |
 | PR validation | Issue [#2](https://github.com/orang-gaboets/octostate-control/issues/2) is open. It proposes unprivileged configuration validation plus a separate, credentialed read-only reconciliation preflight for PRs. It must not apply changes. |
 | Organization requests | No request forms or issue-to-PR automation are available in this repository. The first intended form is **Create repository**; see [Contributing](CONTRIBUTING.md). Other request forms are not available. |
 | Live apply | Post-approval apply is a future lifecycle stage, not an implemented capability and not delivered by Issues #1 or #2. It needs a separate, narrowly scoped credential and a trusted post-merge workflow. |
