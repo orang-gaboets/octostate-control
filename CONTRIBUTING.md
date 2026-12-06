@@ -12,7 +12,7 @@ Use a regular GitHub issue for documentation, workflow, or control-repository ma
 
 This repository does not currently provide an organization-request form or request-to-PR automation. Until a form is implemented, open a regular issue titled with the `feat(org):` scope, describe the requested outcome, and wait for maintainer triage. Filing an issue does not create a proposal PR or change organization state.
 
-The first intended form is **Create repository**. It is planned, not currently available. The test control repository’s [`create-repository.yml`](https://github.com/orang-gaboets-test/octostate-control-test/blob/main/.github/ISSUE_TEMPLATE/create-repository.yml) is a reference for expected fields, not an active form or contract for this repository:
+The first intended form is **Create repository**. It is planned, not currently available. The test control repository's [`create-repository.yml`](https://github.com/orang-gaboets-test/octostate-control-test/blob/main/.github/ISSUE_TEMPLATE/create-repository.yml) is a reference for expected fields, not an active form or contract for this repository:
 
 | Field | Planned use |
 | --- | --- |
@@ -27,7 +27,7 @@ The first intended form is **Create repository**. It is planned, not currently a
 
 The reference form assigns `octostate` and `repository`; those labels are not the target repository's routing convention. Classify organization requests with `organization-request` and the relevant resource label: `repository-management` for repository changes, `team-management` for team changes, `access-management` for membership and permission requests, or `organization-settings` for organization-wide settings. Maintainers apply labels during triage when submitters cannot assign them. Future request forms should follow this taxonomy. Routing remains label-based; maintainers may place triaged requests on a configured Project board, but this guide does not promise automatic Project assignment.
 
-Member invitation, team creation, and other organization-request forms are not available in this repository. Do not treat the reference repository’s forms or automation as evidence that those request types are supported here.
+Member invitation, team creation, and other organization-request forms are not available in this repository. Do not treat the reference repository's forms or automation as evidence that those request types are supported here.
 
 ## From request to approved change
 

@@ -1,6 +1,6 @@
 # octostate-control
 
-`octostate-control` is the GitOps control repository for the `orang-gaboets` GitHub organization. It will hold the organization’s desired-state configuration and the review workflow around changes to that configuration. This repository is specific to Orang Gaboets; it is an illustrative example, not a supported clone or repository template.
+`octostate-control` is the GitOps control repository for the `orang-gaboets` GitHub organization. It will hold the organization's desired-state configuration and the review workflow around changes to that configuration. This repository is specific to Orang Gaboets; it is an illustrative example, not a supported clone or repository template.
 
 The [Octostate project](https://github.com/orang-gaboets/octostate) provides an external CLI that planned automation will invoke. This repository is not the Octostate CLI source. The CLI release, supported commands, configuration-generation support, and exit-code behavior must be verified before workflows depend on them.
 
@@ -26,7 +26,7 @@ The test repository [orang-gaboets-test/octostate-control-test](https://github.c
 4. A human maintainer reviews and approves the PR. The default owner is `@orang-gaboets/octostate-control-maintainers`. After this CODEOWNERS file merges, a maintainer must enable required code-owner approval in the `main` branch ruleset; this documentation change does not modify rulesets.
 5. A separate, future post-merge workflow may apply the approved state using its own organization-write credential. Neither PR validation nor preflight performs this step.
 
-[Issue #1](https://github.com/orang-gaboets/octostate-control/issues/1)’s initial bootstrap is a distinct path: an authorized maintainer starts discovery, reviews the generated baseline PR, and follows the same validation and approval boundary before any future apply capability.
+[Issue #1](https://github.com/orang-gaboets/octostate-control/issues/1)'s initial bootstrap is a distinct path: an authorized maintainer starts discovery, reviews the generated baseline PR, and follows the same validation and approval boundary before any future apply capability.
 
 ## Planned repository layout
 
