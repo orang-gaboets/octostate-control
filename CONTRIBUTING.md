@@ -56,5 +56,5 @@ Use `docs` for documentation, `feat` for a requested capability, and `fix` for a
 - Submit changes through a PR and wait for a human maintainer review. Do not approve or merge your own change.
 - Run checks relevant to the changed files and describe what you ran. The target repository does not yet have configuration/workflow checks; do not claim planned checks have passed.
 - When workflow or configuration behavior is added, tests must cover untrusted PR changes, credential separation, stale revisions, and the read-only nature of preflight as required by [Issue #2](https://github.com/orang-gaboets/octostate-control/issues/2).
-- The default CODEOWNERS owner is `@orang-gaboets/octostate-control-maintainers`, currently visible with `maintain` access. After `.github/CODEOWNERS` merges, a maintainer must enable required code-owner approval in the `main` branch ruleset. This issue does not change that ruleset.
+- The default CODEOWNERS owner is `@orang-gaboets/octostate-control-maintainers`, currently visible with `maintain` access. After `.github/CODEOWNERS` merges, maintainers must enable required code-owner approval in the `main` branch ruleset.
 - Approval of a PR is separate from organization apply. No issue, label, or preflight result authorizes an apply by itself.
