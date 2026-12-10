@@ -259,7 +259,7 @@ jobs:
             echo
             echo '### Static coverage for Octostate v1.3.0'
             echo
-            echo 'The preflight reads organization members and pending invitations, repositories, teams, team memberships with direct, inherited, or unknown origin, and team repository permissions. It checks supported create and update actions without writing to GitHub. Delete and remove drift is reported as skipped and does not fail `--require-executable`. Unresolved team membership origins make desired create or update actions fail. The workflow requires the preflight App installation to have All repositories access.'
+            echo 'The preflight reads organization members and pending invitations, repositories, teams, direct team memberships, and team repository permissions. It checks supported create and update actions without writing to GitHub. Delete and remove drift is reported as skipped and does not fail `--require-executable`. Octostate v1.3.0 excludes inherited membership rows and does not retain unknown membership origins, so this gate cannot verify effective membership or fail closed on unresolved origins. Review desired team memberships as direct memberships. The workflow requires the preflight App installation to have All repositories access.'
             echo
             echo 'The preflight fails unless the read-only App installation covers All repositories in the organization.'
             echo

@@ -62,6 +62,11 @@ class WorkflowContractTests(unittest.TestCase):
         summary = self.job("publish-result")
 
         self.assertIn("Static coverage for Octostate v1.3.0", summary)
+        self.assertIn("direct team memberships", summary)
+        self.assertIn("excludes inherited membership rows", summary)
+        self.assertIn("does not retain unknown membership origins", summary)
+        self.assertIn("cannot verify effective membership", summary)
+        self.assertNotIn("team memberships with direct, inherited, or unknown origin", summary)
         self.assertIn("did not pass or was unavailable", summary)
         self.assertIn("omits live resource names, identifiers, counts, and CLI diagnostics", summary)
         self.assertNotIn("tee ", summary)
