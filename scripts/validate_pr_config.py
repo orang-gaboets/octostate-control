@@ -31,6 +31,15 @@ API_TIMEOUT_SECONDS = 30
 CLI_TIMEOUT_SECONDS = 180
 SHA_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 PR_ACTIONS = {"opened", "synchronize", "reopened", "edited"}
+PREFLIGHT_RESOURCE_TYPES = {
+    "repository": "repository",
+    "team": "team",
+    "organization_member": "organization membership",
+    "invite": "invitation",
+    "team_member": "team membership",
+    "team_repo_permission": "team repository permission",
+}
+PREFLIGHT_OPERATIONS = {"create", "update", "delete", "remove"}
 
 
 class GateError(Exception):
@@ -153,6 +162,49 @@ def decode_config_blob(blob: dict) -> bytes:
     if len(content) > MAX_CONFIG_BYTES:
         raise ValueError("Configuration exceeds the supported size")
     return content
+
+
+def preflight_summary(output: bytes) -> str:
+    try:
+        result = json.loads(output)
+    except (json.JSONDecodeError, UnicodeDecodeError) as error:
+        raise GateError() from error
+    if not isinstance(result, dict):
+        raise GateError()
+
+    sections = []
+    for key, title in (("checked_actions", "Checked action types"), ("skipped_actions", "Skipped action types")):
+        actions = result.get(key)
+        if not isinstance(actions, list):
+            raise GateError()
+        labels = set()
+        for action in actions:
+            if not isinstance(action, dict):
+                raise GateError()
+            resource_type = action.get("resource_type")
+            operation = action.get("operation")
+            if resource_type not in PREFLIGHT_RESOURCE_TYPES or operation not in PREFLIGHT_OPERATIONS:
+                raise GateError()
+            labels.add(f"{PREFLIGHT_RESOURCE_TYPES[resource_type]} {operation}")
+        sections.append(f"{title}: {', '.join(sorted(labels)) if labels else 'none'}")
+
+    return "\n".join(
+        (
+            "## Read-only preflight summary",
+            "",
+            "This summary omits resource names, identifiers, values, counts, and raw Octostate output.",
+            "",
+            *sections,
+        )
+    )
+
+
+def write_step_summary(markdown: str):
+    summary_path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not summary_path:
+        raise GateError()
+    with Path(summary_path).open("a", encoding="utf-8") as summary:
+        summary.write(markdown + "\n")
 
 
 def base64url_json(value: dict) -> str:
@@ -365,7 +417,7 @@ def load_expected_candidate(api: GitHubAPI) -> Candidate:
     return candidate
 
 
-def run_cli(api: GitHubAPI, candidate: Candidate, command: str):
+def run_cli(api: GitHubAPI, candidate: Candidate, command: str) -> str | None:
     if not candidate.config_changed or not candidate.config_blob_sha:
         raise GateError()
     check_revision(api, candidate)
@@ -424,6 +476,7 @@ def run_cli(api: GitHubAPI, candidate: Candidate, command: str):
             raise GateError() from error
         if result.returncode != 0:
             raise GateError()
+        return preflight_summary(result.stdout) if command == "preflight" else None
 
 
 def status_description(state: str) -> str:
@@ -513,7 +566,9 @@ def main(argv: list[str] | None = None) -> int:
             if arguments.command == "preflight":
                 verify_preflight_installation_scope()
             candidate = load_expected_candidate(api)
-            run_cli(api, candidate, arguments.command)
+            summary = run_cli(api, candidate, arguments.command)
+            if summary is not None:
+                write_step_summary(summary)
             write_outputs({"result": "passed"})
             return 0
 

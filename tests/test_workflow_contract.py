@@ -67,6 +67,14 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertNotIn("tee ", summary)
         self.assertNotIn("upload-artifact", self.source)
 
+    def test_preflight_summary_is_sanitized_and_written_to_the_step_summary(self):
+        helper = HELPER.read_text(encoding="utf-8")
+
+        self.assertIn('"checked_actions"', helper)
+        self.assertIn('"skipped_actions"', helper)
+        self.assertIn("resource names, identifiers, values, counts, and raw Octostate output", helper)
+        self.assertIn("write_step_summary(summary)", helper)
+
     def test_final_gate_job_fails_if_a_required_phase_or_status_publication_fails(self):
         result = self.job("publish-result")
 

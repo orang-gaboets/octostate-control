@@ -11,6 +11,7 @@ from scripts.validate_pr_config import (
     config_blob,
     decode_config_blob,
     publish_status,
+    preflight_summary,
     resolve_candidate,
     run_cli,
     status_description,
@@ -182,6 +183,54 @@ class ConfigBlobTests(unittest.TestCase):
             decode_config_blob({"encoding": "utf-8", "content": "organization: org"})
 
 
+class PreflightSummaryTests(unittest.TestCase):
+    def test_summary_exposes_only_sanitized_action_categories(self):
+        output = json.dumps(
+            {
+                "organization": "private-org-canary",
+                "plan_summary": {"actions": 2},
+                "checked_actions": [
+                    {
+                        "resource_type": "repository",
+                        "operation": "create",
+                        "resource_id": "private-repository-canary",
+                        "message": "private-message-canary",
+                        "changes": [{"field": "description", "to": "private-value-canary"}],
+                    }
+                ],
+                "skipped_actions": [
+                    {
+                        "resource_type": "team_repo_permission",
+                        "operation": "remove",
+                        "resource_id": "private-team-canary",
+                    }
+                ],
+            }
+        ).encode("utf-8")
+
+        summary = preflight_summary(output)
+
+        self.assertIn("Checked action types: repository create", summary)
+        self.assertIn("Skipped action types: team repository permission remove", summary)
+        for canary in (
+            "private-org-canary",
+            "private-repository-canary",
+            "private-message-canary",
+            "private-value-canary",
+            "private-team-canary",
+        ):
+            self.assertNotIn(canary, summary)
+        self.assertNotIn("actions: 2", summary)
+
+    def test_unknown_action_type_fails_closed(self):
+        output = json.dumps(
+            {"checked_actions": [{"resource_type": "untrusted-canary", "operation": "create"}], "skipped_actions": []}
+        ).encode("utf-8")
+
+        with self.assertRaises(GateError):
+            preflight_summary(output)
+
+
 class PreflightInstallationTests(unittest.TestCase):
     class Response:
         def __init__(self, selection="all", account="orang-gaboets", suspended_at=None):
@@ -291,7 +340,11 @@ class CliInvocationTests(unittest.TestCase):
     @patch("scripts.validate_pr_config.subprocess.run")
     @patch("scripts.validate_pr_config.shutil.which", return_value="/tmp/octostate")
     def test_preflight_uses_read_only_check_flags_and_environment_token(self, _which, run):
-        run.return_value = SimpleNamespace(returncode=0, stdout=b"", stderr=b"")
+        run.return_value = SimpleNamespace(
+            returncode=0,
+            stdout=json.dumps({"checked_actions": [], "skipped_actions": []}).encode("utf-8"),
+            stderr=b"",
+        )
         with patch.dict(
             "os.environ",
             {
@@ -302,7 +355,7 @@ class CliInvocationTests(unittest.TestCase):
             },
             clear=False,
         ):
-            run_cli(self.api, self.candidate, "preflight")
+            summary = run_cli(self.api, self.candidate, "preflight")
 
         arguments = run.call_args.args[0]
         environment = run.call_args.kwargs["env"]
@@ -314,6 +367,7 @@ class CliInvocationTests(unittest.TestCase):
         self.assertNotIn("OCTOSTATE_PREFLIGHT_APP_PRIVATE_KEY", environment)
         self.assertNotIn("OCTOSTATE_PREFLIGHT_APP_CLIENT_ID", environment)
         self.assertNotIn("OCTOSTATE_PREFLIGHT_INSTALLATION_ID", environment)
+        self.assertIn("Checked action types: none", summary)
 
     @patch("scripts.validate_pr_config.subprocess.run")
     @patch("scripts.validate_pr_config.shutil.which", return_value="/tmp/octostate")

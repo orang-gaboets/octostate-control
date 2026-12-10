@@ -22,7 +22,7 @@ The test repository [orang-gaboets-test/octostate-control-test](https://github.c
 
 1. A contributor files an organization request. The planned first request form is repository creation; it is not available yet. Until then, submit a regular GitHub issue for maintainer triage.
 2. After request handling is implemented, an accepted request is represented as a proposal PR that changes desired state. The issue itself never authorizes an organization mutation.
-3. PR checks validate the proposed configuration and run a read-only preflight for changed desired state. The public check reports pass or fail and static coverage limits. The configuration diff is the proposed change summary. Results are bound to the current target, head, and test-merge revisions.
+3. PR checks validate the proposed configuration and run a read-only preflight for changed desired state. The public check reports pass or fail and static coverage limits; a successful preflight also reports sanitized resource/action categories without live names, identifiers, values, or counts. The configuration diff shows the proposed desired state. Results are bound to the current target, head, and test-merge revisions.
 4. A human maintainer reviews and approves the PR. The default owner is `@orang-gaboets/octostate-control-maintainers`. After this CODEOWNERS file merges, a maintainer must enable required code-owner approval in the `main` branch ruleset; this documentation change does not modify rulesets.
 5. A separate, future post-merge workflow may apply the approved state using its own organization-write credential. Neither PR validation nor preflight performs this step.
 

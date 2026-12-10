@@ -63,7 +63,7 @@ Use `docs` for documentation, `feat` for a requested capability, and `fix` for a
 
 The workflow triggers for PRs targeting `main` when opened, updated, reopened, or retargeted. It does not filter by changed paths, so unrelated PRs receive a successful no-op gate. It checks only the exact `config/organization.yaml` entry in the current base and test-merge trees. It reads that file as data and never checks out or runs PR code.
 
-Offline validation runs for a changed configuration. Read-only live preflight runs only after offline validation passes and a maintainer approves the protected environment. The public status reports pass or failure without live resource IDs, values, counts, or raw CLI output. The PR diff shows the proposed change. Failure details stay generic in the public run because Octostate may include live identifiers or API diagnostics in its output.
+Offline validation runs for a changed configuration. Read-only live preflight runs only after offline validation passes and a maintainer approves the protected environment. The public status reports pass or failure without live resource IDs, values, counts, or raw CLI output. A successful preflight summary shows only sanitized resource/action categories; the PR diff shows the proposed desired state. Failure details stay generic in the public run because Octostate may include live identifiers or API diagnostics in its output.
 
 Before enabling the gate, a maintainer must complete these repository settings after the workflow has merged:
 
