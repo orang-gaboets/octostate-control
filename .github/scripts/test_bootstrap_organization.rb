@@ -86,7 +86,7 @@ class BootstrapOrganizationTest < Minitest::Test
     api.stub("GET", "/repos/orang-gaboets/octostate-control/git/ref/heads/#{BRANCH}", status: 404)
   end
 
-  def seed_exact_open_preflight(api, current_main_sha: MAIN_SHA, branch_sha: HEAD_SHA)
+  def seed_exact_open_preflight(api, current_main_sha: MAIN_SHA, branch_sha: HEAD_SHA, file_mode: "100644")
     seed_empty_preflight(api)
     pulls_path = "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1"
     api.stub("GET", pulls_path, body: [{
@@ -99,7 +99,10 @@ class BootstrapOrganizationTest < Minitest::Test
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/12/files?per_page=100&page=1",
              body: [{ "filename" => FILE, "sha" => BLOB_SHA, "status" => "added" }])
     api.stub("GET", "/repos/orang-gaboets/octostate-control/commits/#{HEAD_SHA}",
-             body: { "parents" => [{ "sha" => MAIN_SHA }] })
+             body: { "parents" => [{ "sha" => MAIN_SHA }], "commit" => { "tree" => { "sha" => TREE_SHA } } })
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/git/trees/#{TREE_SHA}?recursive=1",
+             body: { "truncated" => false,
+                     "tree" => [{ "path" => FILE, "mode" => file_mode, "type" => "blob", "sha" => BLOB_SHA }] })
     api.stub("GET", "/repos/orang-gaboets/octostate-control/git/blobs/#{BLOB_SHA}",
              body: { "encoding" => "base64", "content" => Base64.strict_encode64(YAML_BYTES) })
     main_ref_path = "/repos/orang-gaboets/octostate-control/git/ref/heads/main"
@@ -229,6 +232,15 @@ class BootstrapOrganizationTest < Minitest::Test
     refute api.calls.any? { |method, _path, _| method != "GET" }
   end
 
+  def test_preflight_rejects_exact_content_with_non_regular_file_mode
+    ["100755", "120000"].each do |mode|
+      api = FakeAPI.new
+      seed_exact_open_preflight(api, file_mode: mode)
+
+      assert_raises(BO::Error) { BO.preflight!(api, DIGEST) }
+    end
+  end
+
   def test_existing_open_pr_is_rejected_if_main_advances_during_audit
     api = FakeAPI.new
     seed_exact_open_preflight(api, current_main_sha: "9" * 40)
@@ -265,7 +277,8 @@ class BootstrapOrganizationTest < Minitest::Test
       { "state" => "open", "head_ref" => BRANCH, "files" => [FILE, "README.md"] },
       { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "file_status" => "renamed" },
       { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "digest" => "0" * 64 },
-      { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "parent" => "f" * 40 }
+      { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "parent" => "f" * 40 },
+      { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "mode" => "120000" }
     ]
 
     variants.each do |variant|
@@ -284,7 +297,12 @@ class BootstrapOrganizationTest < Minitest::Test
                  { "filename" => name, "sha" => BLOB_SHA, "status" => variant.fetch("file_status", "added") }
                end)
       api.stub("GET", "/repos/orang-gaboets/octostate-control/commits/#{HEAD_SHA}",
-               body: { "parents" => [{ "sha" => variant.fetch("parent", MAIN_SHA) }] })
+               body: { "parents" => [{ "sha" => variant.fetch("parent", MAIN_SHA) }],
+                       "commit" => { "tree" => { "sha" => TREE_SHA } } })
+      api.stub("GET", "/repos/orang-gaboets/octostate-control/git/trees/#{TREE_SHA}?recursive=1",
+               body: { "truncated" => false,
+                       "tree" => [{ "path" => FILE, "mode" => variant.fetch("mode", "100644"),
+                                    "type" => "blob", "sha" => BLOB_SHA }] })
       bytes = variant["digest"] ? "different reviewed content\n" : YAML_BYTES
       api.stub("GET", "/repos/orang-gaboets/octostate-control/git/blobs/#{BLOB_SHA}",
                body: { "encoding" => "base64", "content" => Base64.strict_encode64(bytes) })

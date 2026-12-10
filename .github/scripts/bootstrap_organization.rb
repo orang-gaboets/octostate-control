@@ -79,6 +79,7 @@ module BootstrapOrganization
         return true if path.match?(%r{\A#{API_ROOT}/pulls/[1-9][0-9]*/files\?per_page=100&page=[1-9][0-9]*\z})
         return true if path.match?(%r{\A#{API_ROOT}/commits/[0-9a-f]{40,64}\z})
         return true if path.match?(%r{\A#{API_ROOT}/git/blobs/[0-9a-f]{40,64}\z})
+        return true if path.match?(%r{\A#{API_ROOT}/git/trees/[0-9a-f]{40,64}\?recursive=1\z})
       elsif method == "POST"
         return ["#{API_ROOT}/git/blobs", "#{API_ROOT}/git/trees", "#{API_ROOT}/git/commits",
                 "#{API_ROOT}/git/refs", "#{API_ROOT}/pulls"].include?(path)
@@ -416,6 +417,19 @@ module BootstrapOrganization
     commit = json_body!(commit_response)
     parents = commit["parents"]
     return false unless parents.is_a?(Array) && parents.length == 1 && parents.first["sha"] == main_sha
+
+    tree_sha = commit.dig("commit", "tree", "sha")
+    return false unless tree_sha.is_a?(String) && tree_sha.match?(/\A[0-9a-f]{40,64}\z/)
+
+    tree_response = api.request("GET", "#{API_ROOT}/git/trees/#{tree_sha}?recursive=1")
+    tree = json_body!(tree_response)
+    tree_entries = tree["tree"]
+    return false unless tree["truncated"] == false && tree_entries.is_a?(Array)
+
+    config_entries = tree_entries.select { |entry| entry.is_a?(Hash) && entry["path"] == CONFIG_PATH }
+    return false unless config_entries.length == 1
+    return false unless config_entries.first["mode"] == "100644" &&
+                        config_entries.first["type"] == "blob" && config_entries.first["sha"] == blob_sha
 
     blob_response = api.request("GET", "#{API_ROOT}/git/blobs/#{blob_sha}")
     blob = json_body!(blob_response)
