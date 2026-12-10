@@ -555,7 +555,6 @@ def create_api():
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("command", choices=("resolve", "validate", "preflight", "pending", "publish"))
-    parser.add_argument("--state", choices=("success", "failure"))
     arguments = parser.parse_args(argv)
 
     try:
