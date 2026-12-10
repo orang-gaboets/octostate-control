@@ -322,6 +322,24 @@ class BootstrapOrganizationTest < Minitest::Test
     assert api.calls.any? { |_method, path, _| path.end_with?("page=2") }
   end
 
+  def test_preflight_fails_closed_when_pull_file_history_hits_api_limit
+    api = FakeAPI.new
+    seed_empty_preflight(api)
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1",
+             body: [{ "number" => 12, "head" => { "ref" => "unrelated/history" } }])
+    page_files = (1..100).map { |number| { "filename" => "docs/#{number}.md", "status" => "added" } }
+    1.upto(30) do |page|
+      api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/12/files?per_page=100&page=#{page}",
+               body: page_files)
+    end
+
+    error = assert_raises(BO::Error) { BO.preflight!(api, DIGEST) }
+
+    assert_match(/3,000-file limit/, error.message)
+    assert_equal 30, api.calls.count { |_method, path, _| path.include?("/pulls/12/files?") }
+    refute api.calls.any? { |method, _path, _| method != "GET" }
+  end
+
   def test_preflight_paginates_pull_files_before_accepting_a_branch
     api = FakeAPI.new
     seed_empty_preflight(api)

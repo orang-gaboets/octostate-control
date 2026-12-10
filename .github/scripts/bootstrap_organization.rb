@@ -357,6 +357,9 @@ module BootstrapOrganization
       end
 
       files.concat(response.body)
+      if files.length >= 3000
+        raise Error, "Pull request file history reached GitHub's 3,000-file limit; bootstrap stopped."
+      end
       break if response.body.length < 100
 
       page += 1
