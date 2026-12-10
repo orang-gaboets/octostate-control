@@ -267,13 +267,16 @@ module BootstrapOrganization
 
       files = list_pull_files(api, number)
       head_ref = pull.dig("head", "ref")
-      touches_baseline = files.any? { |file| file["filename"] == CONFIG_PATH }
+      touches_baseline = files.any? do |file|
+        file["filename"] == CONFIG_PATH || file["previous_filename"] == CONFIG_PATH
+      end
       relevant_pulls << [pull, files] if head_ref == BRANCH || touches_baseline
     end
 
     if relevant_pulls.length == 1
       pull, files = relevant_pulls.first
       if exact_open_baseline_pull?(api, pull, files, main_sha, approved_digest)
+        verify_exact_open_pull_current!(api, pull, main_sha)
         return {
           "state" => "already_open",
           "main_sha" => main_sha,
@@ -361,6 +364,20 @@ module BootstrapOrganization
     files
   end
   private_class_method :list_pull_files
+
+  def self.verify_exact_open_pull_current!(api, pull, main_sha)
+    current_main = json_body!(api.request("GET", "#{API_ROOT}/git/ref/heads/main"))
+    unless current_main.dig("object", "sha") == main_sha
+      raise Error, "main changed while checking the existing pull request; bootstrap stopped for triage."
+    end
+
+    branch_response = api.request("GET", "#{API_ROOT}/git/ref/heads/#{BRANCH}")
+    unless branch_response && branch_response.status == 200 && branch_response.body.is_a?(Hash) &&
+           branch_response.body.dig("object", "sha") == pull.dig("head", "sha")
+      raise Error, "The existing bootstrap branch changed during preflight; bootstrap stopped for triage."
+    end
+  end
+  private_class_method :verify_exact_open_pull_current!
 
   def self.exact_open_baseline_pull?(api, pull, files, main_sha, approved_digest)
     return false unless pull["state"] == "open" && pull["commits"] == 1

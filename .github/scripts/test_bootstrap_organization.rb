@@ -86,6 +86,31 @@ class BootstrapOrganizationTest < Minitest::Test
     api.stub("GET", "/repos/orang-gaboets/octostate-control/git/ref/heads/#{BRANCH}", status: 404)
   end
 
+  def seed_exact_open_preflight(api, current_main_sha: MAIN_SHA, branch_sha: HEAD_SHA)
+    seed_empty_preflight(api)
+    pulls_path = "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1"
+    api.stub("GET", pulls_path, body: [{
+      "number" => 12,
+      "state" => "open",
+      "commits" => 1,
+      "base" => { "ref" => "main", "sha" => MAIN_SHA, "repo" => { "full_name" => "orang-gaboets/octostate-control" } },
+      "head" => { "ref" => BRANCH, "sha" => HEAD_SHA, "repo" => { "full_name" => "orang-gaboets/octostate-control" } },
+      "html_url" => "https://github.com/orang-gaboets/octostate-control/pull/12"
+    }])
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/12/files?per_page=100&page=1",
+             body: [{ "filename" => FILE, "sha" => BLOB_SHA, "status" => "added" }])
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/commits/#{HEAD_SHA}",
+             body: { "parents" => [{ "sha" => MAIN_SHA }] })
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/git/blobs/#{BLOB_SHA}",
+             body: { "encoding" => "base64", "content" => Base64.strict_encode64(YAML_BYTES) })
+    main_ref_path = "/repos/orang-gaboets/octostate-control/git/ref/heads/main"
+    api.sequence("GET", main_ref_path,
+                 { :status => 200, :body => { "object" => { "sha" => MAIN_SHA } } },
+                 { :status => 200, :body => { "object" => { "sha" => current_main_sha } } })
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/git/ref/heads/#{BRANCH}",
+             body: { "object" => { "sha" => branch_sha } })
+  end
+
   def test_authorizes_both_original_and_rerun_actors_before_inventory
     api = membership_api(:active, :active)
 
@@ -179,27 +204,40 @@ class BootstrapOrganizationTest < Minitest::Test
 
   def test_preflight_returns_noop_for_exact_open_one_file_pr
     api = FakeAPI.new
-    seed_empty_preflight(api)
-    pr_path = "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1"
-    api.stub("GET", pr_path, body: [{
-      "number" => 12,
-      "state" => "open",
-      "commits" => 1,
-      "base" => { "ref" => "main", "sha" => MAIN_SHA, "repo" => { "full_name" => "orang-gaboets/octostate-control" } },
-      "head" => { "ref" => BRANCH, "sha" => HEAD_SHA, "repo" => { "full_name" => "orang-gaboets/octostate-control" } },
-      "html_url" => "https://github.com/orang-gaboets/octostate-control/pull/12"
-    }])
-    api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/12/files?per_page=100&page=1",
-             body: [{ "filename" => FILE, "sha" => BLOB_SHA, "status" => "added" }])
-    api.stub("GET", "/repos/orang-gaboets/octostate-control/commits/#{HEAD_SHA}",
-             body: { "parents" => [{ "sha" => MAIN_SHA }] })
-    api.stub("GET", "/repos/orang-gaboets/octostate-control/git/blobs/#{BLOB_SHA}",
-             body: { "encoding" => "base64", "content" => Base64.strict_encode64(YAML_BYTES) })
+    seed_exact_open_preflight(api)
 
     assert_equal({ "state" => "already_open", "main_sha" => MAIN_SHA,
                    "pull_request_url" => "https://github.com/orang-gaboets/octostate-control/pull/12" },
                  BO.preflight!(api, DIGEST))
     refute api.calls.any? { |method, _path, _| method != "GET" }
+  end
+
+  def test_existing_open_pr_is_rejected_if_main_advances_during_audit
+    api = FakeAPI.new
+    seed_exact_open_preflight(api, current_main_sha: "9" * 40)
+
+    assert_raises(BO::Error) { BO.preflight!(api, DIGEST) }
+  end
+
+  def test_existing_open_pr_is_rejected_if_fixed_branch_moves_during_audit
+    api = FakeAPI.new
+    seed_exact_open_preflight(api, branch_sha: COMMIT_SHA)
+
+    assert_raises(BO::Error) { BO.preflight!(api, DIGEST) }
+  end
+
+  def test_preflight_detects_a_rename_from_the_baseline_path
+    api = FakeAPI.new
+    seed_empty_preflight(api)
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1", body: [{
+      "number" => 13,
+      "state" => "closed",
+      "head" => { "ref" => "unrelated/docs-update" }
+    }])
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/13/files?per_page=100&page=1",
+             body: [{ "filename" => "README.md", "previous_filename" => FILE, "status" => "renamed" }])
+
+    assert_raises(BO::Error) { BO.preflight!(api, DIGEST) }
   end
 
   def test_preflight_rejects_stale_closed_wrong_branch_extra_file_and_digest_mismatch
