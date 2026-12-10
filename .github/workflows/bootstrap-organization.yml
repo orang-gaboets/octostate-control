@@ -153,9 +153,9 @@ jobs:
         run: ruby .github/scripts/bootstrap_organization.rb publish
 
       - name: Summarize an existing pull request
-        if: steps.initial-audit.outputs.state == 'already_open' || steps.final-audit.outputs.state == 'already_open'
+        if: steps.initial-audit.outputs.state == 'already_open' || steps.final-audit.outputs.state == 'already_open' || steps.publish.outputs.state == 'already_open'
         env:
-          PULL_REQUEST_URL: ${{ steps.initial-audit.outputs.pull_request_url || steps.final-audit.outputs.pull_request_url }}
+          PULL_REQUEST_URL: ${{ steps.initial-audit.outputs.pull_request_url || steps.final-audit.outputs.pull_request_url || steps.publish.outputs.pull_request_url }}
         run: |
           {
             echo 'An exact, reviewed bootstrap pull request already exists.'

@@ -713,6 +713,7 @@ class BootstrapOrganizationTest < Minitest::Test
     writer = steps.find { |step| step["id"] == "writer-token" }
     reader_revision_check = steps.find { |step| step["id"] == "trust-before-reader" }
     writer_revision_check = steps.find { |step| step["id"] == "trust-before-writer" }
+    existing_pull_summary = steps.find { |step| step["name"] == "Summarize an existing pull request" }
     writer_permissions = writer.fetch("with").select { |key, _| key.start_with?("permission-") }
 
     assert_equal ["workflow_dispatch"], triggers.keys
@@ -737,5 +738,7 @@ class BootstrapOrganizationTest < Minitest::Test
     assert_equal "ruby .github/scripts/bootstrap_organization.rb verify-main", writer_revision_check["run"]
     assert_operator names.index(reader_revision_check["name"]), :<, names.index("Mint read-only organization discovery token")
     assert_operator names.index(writer_revision_check["name"]), :<, names.index("Mint control-repository writer token")
+    assert_includes existing_pull_summary["if"], "steps.publish.outputs.state == 'already_open'"
+    assert_includes existing_pull_summary.fetch("env").fetch("PULL_REQUEST_URL"), "steps.publish.outputs.pull_request_url"
   end
 end
