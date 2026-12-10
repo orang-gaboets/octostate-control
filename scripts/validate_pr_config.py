@@ -169,12 +169,15 @@ def preflight_summary(output: bytes) -> str:
         result = json.loads(output)
     except (json.JSONDecodeError, UnicodeDecodeError) as error:
         raise GateError() from error
-    if not isinstance(result, dict):
+    if not isinstance(result, dict) or result.get("status") != "check":
+        raise GateError()
+    data = result.get("data")
+    if not isinstance(data, dict):
         raise GateError()
 
     sections = []
     for key, title in (("checked_actions", "Checked action types"), ("skipped_actions", "Skipped action types")):
-        actions = result.get(key)
+        actions = data.get(key)
         if not isinstance(actions, list):
             raise GateError()
         labels = set()

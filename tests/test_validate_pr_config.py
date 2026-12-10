@@ -206,24 +206,29 @@ class PreflightSummaryTests(unittest.TestCase):
     def test_summary_exposes_only_sanitized_action_categories(self):
         output = json.dumps(
             {
-                "organization": "private-org-canary",
-                "plan_summary": {"actions": 2},
-                "checked_actions": [
-                    {
-                        "resource_type": "repository",
-                        "operation": "create",
-                        "resource_id": "private-repository-canary",
-                        "message": "private-message-canary",
-                        "changes": [{"field": "description", "to": "private-value-canary"}],
-                    }
-                ],
-                "skipped_actions": [
-                    {
-                        "resource_type": "team_repo_permission",
-                        "operation": "remove",
-                        "resource_id": "private-team-canary",
-                    }
-                ],
+                "status": "check",
+                "message": "checked 2 GitOps reconciliation action(s)",
+                "data": {
+                    "desired_config_identity": "config-identity",
+                    "organization": "private-org-canary",
+                    "plan_summary": {"actions": 2},
+                    "checked_actions": [
+                        {
+                            "resource_type": "repository",
+                            "operation": "create",
+                            "resource_id": "private-repository-canary",
+                            "message": "private-message-canary",
+                            "changes": [{"field": "description", "to": "private-value-canary"}],
+                        }
+                    ],
+                    "skipped_actions": [
+                        {
+                            "resource_type": "team_repo_permission",
+                            "operation": "remove",
+                            "resource_id": "private-team-canary",
+                        }
+                    ],
+                },
             }
         ).encode("utf-8")
 
@@ -241,9 +246,27 @@ class PreflightSummaryTests(unittest.TestCase):
             self.assertNotIn(canary, summary)
         self.assertNotIn("actions: 2", summary)
 
+    def test_non_check_result_fails_closed(self):
+        output = json.dumps(
+            {
+                "status": "success",
+                "data": {"checked_actions": [], "skipped_actions": []},
+            }
+        ).encode("utf-8")
+
+        with self.assertRaises(GateError):
+            preflight_summary(output)
+
     def test_unknown_action_type_fails_closed(self):
         output = json.dumps(
-            {"checked_actions": [{"resource_type": "untrusted-canary", "operation": "create"}], "skipped_actions": []}
+            {
+                "status": "check",
+                "message": "checked 1 GitOps reconciliation action(s)",
+                "data": {
+                    "checked_actions": [{"resource_type": "untrusted-canary", "operation": "create"}],
+                    "skipped_actions": [],
+                },
+            }
         ).encode("utf-8")
 
         with self.assertRaises(GateError):
@@ -469,7 +492,18 @@ class CliInvocationTests(unittest.TestCase):
     def test_preflight_uses_read_only_check_flags_and_environment_token(self, _which, run):
         run.return_value = SimpleNamespace(
             returncode=0,
-            stdout=json.dumps({"checked_actions": [], "skipped_actions": []}).encode("utf-8"),
+            stdout=json.dumps(
+                {
+                    "status": "check",
+                    "message": "checked 0 GitOps reconciliation action(s)",
+                    "data": {
+                        "organization": "orang-gaboets",
+                        "plan_summary": {"actions": 0},
+                        "checked_actions": [],
+                        "skipped_actions": [],
+                    },
+                }
+            ).encode("utf-8"),
             stderr=b"",
         )
         with patch.dict(
