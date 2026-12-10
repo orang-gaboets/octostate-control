@@ -23,7 +23,7 @@ module BootstrapOrganization
   class Error < StandardError; end
 
   class GitHubAPI
-    Response = Struct.new(:status, :body, :headers)
+    Response = Struct.new(:status, :body)
 
     def initialize(token, transport = nil)
       raise Error, "A required GitHub credential is unavailable." if token.nil? || token.empty?
@@ -58,7 +58,7 @@ module BootstrapOrganization
       rescue JSON::ParserError
         nil
       end
-      Response.new(response.code.to_i, parsed_body, response.to_hash)
+      Response.new(response.code.to_i, parsed_body)
     rescue Error
       raise
     rescue StandardError

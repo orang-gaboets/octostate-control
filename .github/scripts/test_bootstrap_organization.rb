@@ -38,7 +38,7 @@ class BootstrapOrganizationTest < Minitest::Test
   DIGEST = Digest::SHA256.hexdigest(YAML_BYTES).freeze
 
   class FakeAPI
-    Response = Struct.new(:status, :body, :headers)
+    Response = Struct.new(:status, :body)
 
     attr_reader :calls
 
@@ -48,13 +48,13 @@ class BootstrapOrganizationTest < Minitest::Test
       @sequence = Hash.new { |hash, key| hash[key] = [] }
     end
 
-    def stub(method, path, status: 200, body: {}, headers: {})
-      @responses[[method, path]] = Response.new(status, body, headers)
+    def stub(method, path, status: 200, body: {})
+      @responses[[method, path]] = Response.new(status, body)
     end
 
     def sequence(method, path, *responses)
       @sequence[[method, path]] = responses.map do |response|
-        response.is_a?(Response) ? response : Response.new(response.fetch(:status, 200), response.fetch(:body, {}), response.fetch(:headers, {}))
+        response.is_a?(Response) ? response : Response.new(response.fetch(:status, 200), response.fetch(:body, {}))
       end
     end
 
@@ -63,7 +63,7 @@ class BootstrapOrganizationTest < Minitest::Test
       key = [method, path]
       return @sequence[key].shift unless @sequence[key].empty?
 
-      @responses.fetch(key) { Response.new(404, {}, {}) }
+      @responses.fetch(key) { Response.new(404, {}) }
     end
   end
 
