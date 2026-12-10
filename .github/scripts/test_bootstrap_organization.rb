@@ -92,7 +92,6 @@ class BootstrapOrganizationTest < Minitest::Test
     api.stub("GET", pulls_path, body: [{
       "number" => 12,
       "state" => "open",
-      "commits" => 1,
       "base" => { "ref" => "main", "sha" => MAIN_SHA, "repo" => { "full_name" => "orang-gaboets/octostate-control" } },
       "head" => { "ref" => BRANCH, "sha" => HEAD_SHA, "repo" => { "full_name" => "orang-gaboets/octostate-control" } },
       "html_url" => "https://github.com/orang-gaboets/octostate-control/pull/12"
@@ -202,7 +201,7 @@ class BootstrapOrganizationTest < Minitest::Test
     assert api.calls.all? { |method, _path, _| method == "GET" }
   end
 
-  def test_preflight_returns_noop_for_exact_open_one_file_pr
+  def test_preflight_returns_noop_for_exact_open_one_file_pr_without_commit_count
     api = FakeAPI.new
     seed_exact_open_preflight(api)
 
@@ -248,8 +247,7 @@ class BootstrapOrganizationTest < Minitest::Test
       { "state" => "open", "head_ref" => BRANCH, "files" => [FILE, "README.md"] },
       { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "file_status" => "renamed" },
       { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "digest" => "0" * 64 },
-      { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "parent" => "f" * 40 },
-      { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "commits" => 2 }
+      { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "parent" => "f" * 40 }
     ]
 
     variants.each do |variant|
@@ -258,7 +256,6 @@ class BootstrapOrganizationTest < Minitest::Test
       pull = {
         "number" => 12,
         "state" => variant.fetch("state"),
-        "commits" => variant.fetch("commits", 1),
         "base" => { "ref" => "main", "sha" => MAIN_SHA, "repo" => { "full_name" => "orang-gaboets/octostate-control" } },
         "head" => { "ref" => variant.fetch("head_ref"), "sha" => HEAD_SHA,
                      "repo" => { "full_name" => variant.fetch("head_repo", "orang-gaboets/octostate-control") } }

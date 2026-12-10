@@ -383,7 +383,7 @@ module BootstrapOrganization
   private_class_method :verify_exact_open_pull_current!
 
   def self.exact_open_baseline_pull?(api, pull, files, main_sha, approved_digest)
-    return false unless pull["state"] == "open" && pull["commits"] == 1
+    return false unless pull["state"] == "open"
     return false unless pull.dig("base", "ref") == "main" && pull.dig("base", "sha") == main_sha
     return false unless pull.dig("head", "ref") == BRANCH
     return false unless pull.dig("base", "repo", "full_name") == "#{ORG}/#{REPOSITORY}"
