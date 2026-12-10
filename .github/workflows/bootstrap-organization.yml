@@ -1,0 +1,188 @@
+name: Bootstrap organization configuration
+
+on:
+  workflow_dispatch:
+
+concurrency:
+  group: bootstrap-organization-configuration
+  cancel-in-progress: false
+
+jobs:
+  bootstrap:
+    if: github.ref == 'refs/heads/main' && vars.BOOTSTRAP_ENABLED == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    environment:
+      name: bootstrap
+    permissions:
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out trusted main workflow
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Set up Ruby
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
+        with:
+          ruby-version: 3.4.13
+
+      - name: Verify the enable switch
+        env:
+          BOOTSTRAP_ENABLED: ${{ vars.BOOTSTRAP_ENABLED }}
+        run: ruby .github/scripts/bootstrap_organization.rb gate
+
+      - name: Confirm workflow revision is current main before organization credentials
+        id: trust-before-reader
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ruby .github/scripts/bootstrap_organization.rb verify-main
+
+      - name: Download and verify Octostate
+        shell: bash
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/octostate_1.3.0_linux_amd64.tar.gz"
+          install_dir="$RUNNER_TEMP/octostate"
+          mkdir -m 700 -p "$install_dir"
+          chmod 700 "$install_dir"
+          if ! curl --fail --location --silent --show-error \
+            --output "$archive" \
+            "https://github.com/orang-gaboets/octostate/releases/download/v1.3.0/octostate_1.3.0_linux_amd64.tar.gz"; then
+            echo "Octostate download failed; bootstrap stopped." >&2
+            exit 1
+          fi
+          if ! printf '%s  %s\n' \
+            'bd3c44424194704c9302549959b882fb67a017e194a6b68e1d94e3a8af84c02d' "$archive" \
+            | sha256sum --check --status; then
+            echo "Octostate checksum verification failed; bootstrap stopped." >&2
+            exit 1
+          fi
+          if ! tar --extract --gzip --file "$archive" --directory "$install_dir" --no-same-owner --no-same-permissions; then
+            echo "Octostate extraction failed; bootstrap stopped." >&2
+            exit 1
+          fi
+          binary="$(find "$install_dir" -type f -name octostate -print -quit)"
+          if [[ -z "$binary" ]]; then
+            echo "The verified Octostate archive did not contain its executable." >&2
+            exit 1
+          fi
+          chmod 700 "$binary"
+          printf 'OCTOSTATE_BIN=%s\n' "$binary" >> "$GITHUB_ENV"
+          rm -f "$archive"
+
+      - name: Mint read-only organization discovery token
+        id: organization-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          app-id: ${{ vars.BOOTSTRAP_READ_APP_ID }}
+          private-key: ${{ secrets.BOOTSTRAP_READ_APP_PRIVATE_KEY }}
+          owner: orang-gaboets
+          permission-members: read
+          permission-metadata: read
+
+      - name: Authorize original and rerun actors
+        env:
+          OCTOSTATE_GITHUB_TOKEN: ${{ steps.organization-token.outputs.token }}
+          BOOTSTRAP_ACTORS: ${{ github.actor }},${{ github.triggering_actor }}
+        run: ruby .github/scripts/bootstrap_organization.rb authorize
+
+      - name: Audit main and bootstrap pull request history
+        id: initial-audit
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BOOTSTRAP_APPROVED_SHA256: ${{ secrets.BOOTSTRAP_APPROVED_SHA256 }}
+        run: ruby .github/scripts/bootstrap_organization.rb preflight
+
+      - name: Generate, privately review, and validate configuration
+        id: prepare
+        if: steps.initial-audit.outputs.state == 'generate'
+        env:
+          OCTOSTATE_GITHUB_TOKEN: ${{ steps.organization-token.outputs.token }}
+          BOOTSTRAP_APPROVED_SHA256: ${{ secrets.BOOTSTRAP_APPROVED_SHA256 }}
+        run: ruby .github/scripts/bootstrap_organization.rb prepare
+
+      - name: Recheck main and pull request history after generation
+        id: final-audit
+        if: steps.initial-audit.outputs.state == 'generate' && steps.prepare.outcome == 'success'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          BOOTSTRAP_APPROVED_SHA256: ${{ secrets.BOOTSTRAP_APPROVED_SHA256 }}
+          BOOTSTRAP_EXPECTED_MAIN_SHA: ${{ steps.initial-audit.outputs.main_sha }}
+        run: ruby .github/scripts/bootstrap_organization.rb recheck
+
+      - name: Reauthorize original and rerun actors before repository write
+        if: steps.final-audit.outputs.state == 'generate'
+        env:
+          OCTOSTATE_GITHUB_TOKEN: ${{ steps.organization-token.outputs.token }}
+          BOOTSTRAP_ACTORS: ${{ github.actor }},${{ github.triggering_actor }}
+        run: ruby .github/scripts/bootstrap_organization.rb authorize
+
+      - name: Confirm workflow revision is current main before writer credentials
+        id: trust-before-writer
+        if: steps.final-audit.outputs.state == 'generate'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ruby .github/scripts/bootstrap_organization.rb verify-main
+
+      - name: Mint control-repository writer token
+        id: writer-token
+        if: steps.final-audit.outputs.state == 'generate'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          app-id: ${{ vars.BOOTSTRAP_WRITER_APP_ID }}
+          private-key: ${{ secrets.BOOTSTRAP_WRITER_APP_PRIVATE_KEY }}
+          owner: orang-gaboets
+          repositories: octostate-control
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Publish one-file baseline pull request
+        id: publish
+        if: steps.final-audit.outputs.state == 'generate'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          OCTOSTATE_GITHUB_TOKEN: ${{ steps.organization-token.outputs.token }}
+          BOOTSTRAP_WRITER_TOKEN: ${{ steps.writer-token.outputs.token }}
+          BOOTSTRAP_ACTORS: ${{ github.actor }},${{ github.triggering_actor }}
+          BOOTSTRAP_APPROVED_SHA256: ${{ secrets.BOOTSTRAP_APPROVED_SHA256 }}
+          BOOTSTRAP_EXPECTED_MAIN_SHA: ${{ steps.initial-audit.outputs.main_sha }}
+        run: ruby .github/scripts/bootstrap_organization.rb publish
+
+      - name: Summarize an existing pull request
+        if: steps.initial-audit.outputs.state == 'already_open' || steps.final-audit.outputs.state == 'already_open' || steps.publish.outputs.state == 'already_open'
+        env:
+          PULL_REQUEST_URL: ${{ steps.initial-audit.outputs.pull_request_url || steps.final-audit.outputs.pull_request_url || steps.publish.outputs.pull_request_url }}
+        run: |
+          {
+            echo 'An exact, reviewed bootstrap pull request already exists.'
+            echo
+            echo "${PULL_REQUEST_URL}"
+            echo
+            echo 'No branch, commit, or pull request was created.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Summarize the new pull request
+        if: steps.publish.outputs.state == 'created'
+        env:
+          PULL_REQUEST_URL: ${{ steps.publish.outputs.pull_request_url }}
+        run: |
+          {
+            echo 'The privately reviewed organization baseline was proposed for maintainer review.'
+            echo
+            echo "${PULL_REQUEST_URL}"
+            echo
+            echo 'This workflow did not apply or merge the configuration.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Remove private runner files
+        if: always()
+        shell: bash
+        run: |
+          rm -rf -- \
+            "$RUNNER_TEMP/octostate-bootstrap" \
+            "$RUNNER_TEMP/octostate" \
+            "$RUNNER_TEMP/octostate_1.3.0_linux_amd64.tar.gz"
