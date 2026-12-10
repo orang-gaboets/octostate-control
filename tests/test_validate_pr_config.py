@@ -5,9 +5,11 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 from scripts.validate_pr_config import (
+    MAX_API_RESPONSE_BYTES,
     MAX_CONFIG_BYTES,
     Candidate,
     GateError,
+    GitHubAPI,
     config_blob,
     decode_config_blob,
     publish_status,
@@ -174,9 +176,22 @@ class ConfigBlobTests(unittest.TestCase):
 
         self.assertEqual(decode_config_blob({"encoding": "base64", "content": encoded}), payload)
 
-        oversized = base64.b64encode(b"x" * (MAX_CONFIG_BYTES + 1)).decode("ascii")
-        with self.assertRaises(ValueError):
-            decode_config_blob({"encoding": "base64", "content": oversized})
+        with patch("scripts.validate_pr_config.MAX_CONFIG_BYTES", 8):
+            oversized = base64.b64encode(b"x" * 9).decode("ascii")
+            with self.assertRaises(ValueError):
+                decode_config_blob({"encoding": "base64", "content": oversized})
+
+    def test_config_size_matches_octostate_limit(self):
+        self.assertEqual(MAX_CONFIG_BYTES, 16 * 1024 * 1024)
+        self.assertGreater(MAX_API_RESPONSE_BYTES, ((MAX_CONFIG_BYTES + 2) // 3) * 4)
+
+        entry_tree = tree(NEW_BLOB)
+        entry_tree["tree"][0]["size"] = 8
+        with patch("scripts.validate_pr_config.MAX_CONFIG_BYTES", 8):
+            self.assertEqual(config_blob(entry_tree), NEW_BLOB)
+            entry_tree["tree"][0]["size"] = 9
+            with self.assertRaises(ValueError):
+                config_blob(entry_tree)
 
     def test_unsupported_blob_encoding_fails_closed(self):
         with self.assertRaises(ValueError):
@@ -229,6 +244,18 @@ class PreflightSummaryTests(unittest.TestCase):
 
         with self.assertRaises(GateError):
             preflight_summary(output)
+
+
+class GitHubAPIResponseTests(unittest.TestCase):
+    @patch("scripts.validate_pr_config.urlopen")
+    def test_response_body_has_a_fixed_upper_bound(self, urlopen):
+        with patch("scripts.validate_pr_config.MAX_API_RESPONSE_BYTES", 4):
+            urlopen.return_value.__enter__.return_value.read.return_value = b"12345"
+
+            with self.assertRaises(GateError):
+                GitHubAPI("token", REPOSITORY).get("/repos/orang-gaboets/octostate-control")
+
+        urlopen.return_value.__enter__.return_value.read.assert_called_once_with(5)
 
 
 class PreflightInstallationTests(unittest.TestCase):

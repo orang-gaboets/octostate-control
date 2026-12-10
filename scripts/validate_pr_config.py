@@ -25,8 +25,8 @@ EXPECTED_REPOSITORY = "orang-gaboets/octostate-control"
 EXPECTED_ORGANIZATION = "orang-gaboets"
 CONFIG_PATH = "config/organization.yaml"
 STATUS_CONTEXT = "Octostate / configuration gate"
-MAX_CONFIG_BYTES = 1_048_576
-MAX_API_RESPONSE_BYTES = 10_485_760
+MAX_CONFIG_BYTES = 16 * 1024 * 1024
+MAX_API_RESPONSE_BYTES = 24 * 1024 * 1024
 API_TIMEOUT_SECONDS = 30
 CLI_TIMEOUT_SECONDS = 180
 SHA_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
@@ -308,7 +308,10 @@ class GitHubAPI:
         )
         try:
             with urlopen(request, timeout=API_TIMEOUT_SECONDS) as response:
-                return json.loads(response.read())
+                payload = response.read(MAX_API_RESPONSE_BYTES + 1)
+            if len(payload) > MAX_API_RESPONSE_BYTES:
+                raise GateError()
+            return json.loads(payload)
         except (HTTPError, URLError, TimeoutError, json.JSONDecodeError, OSError) as error:
             raise GateError() from error
 
