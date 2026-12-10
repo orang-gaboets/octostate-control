@@ -513,10 +513,18 @@ module BootstrapOrganization
       "base" => "main",
       "body" => pull_request_body
     })
+    number = pull["number"]
     url = pull["html_url"]
-    unless url.is_a?(String) && url.match?(%r{\Ahttps://github\.com/#{ORG}/#{REPOSITORY}/pull/[1-9][0-9]*\z})
+    unless number.is_a?(Integer) && number.positive? && url == "https://github.com/#{ORG}/#{REPOSITORY}/pull/#{number}" &&
+           pull.dig("head", "sha") == commit["sha"]
       raise Error, "The bootstrap pull request response could not be verified; the branch requires maintainer triage."
     end
+
+    files = list_pull_files(repository_read_api, number)
+    unless exact_open_baseline_pull?(repository_read_api, pull, files, expected_main_sha, approved_digest)
+      raise Error, "The created pull request does not match the reviewed baseline; it and its branch were left for maintainer triage."
+    end
+    verify_exact_open_pull_current!(repository_read_api, pull, expected_main_sha)
 
     { "state" => "created", "pull_request_url" => url }
   rescue Error

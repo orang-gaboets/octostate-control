@@ -113,6 +113,54 @@ class BootstrapOrganizationTest < Minitest::Test
              body: { "object" => { "sha" => branch_sha } })
   end
 
+  def created_pull_response(base_sha: MAIN_SHA, head_sha: COMMIT_SHA, base_repo: "orang-gaboets/octostate-control",
+                            head_repo: "orang-gaboets/octostate-control")
+    {
+      "number" => 18,
+      "state" => "open",
+      "base" => { "ref" => "main", "sha" => base_sha, "repo" => { "full_name" => base_repo } },
+      "head" => { "ref" => BRANCH, "sha" => head_sha, "repo" => { "full_name" => head_repo } },
+      "html_url" => "https://github.com/orang-gaboets/octostate-control/pull/18"
+    }
+  end
+
+  def seed_publication_apis(repo_api, write_api, pull_body, file_bytes: YAML_BYTES, file_mode: "100644",
+                           current_main_sha: MAIN_SHA, current_branch_sha: COMMIT_SHA)
+    seed_empty_preflight(repo_api)
+    main_path = "/repos/orang-gaboets/octostate-control/git/ref/heads/main"
+    repo_api.sequence("GET", main_path,
+                      { :status => 200, :body => { "object" => { "sha" => MAIN_SHA } } },
+                      { :status => 200, :body => { "object" => { "sha" => MAIN_SHA } } },
+                      { :status => 200, :body => { "object" => { "sha" => MAIN_SHA } } },
+                      { :status => 200, :body => { "object" => { "sha" => current_main_sha } } })
+    repo_api.stub("GET", main_path, body: { "object" => { "sha" => current_main_sha } })
+    branch_path = "/repos/orang-gaboets/octostate-control/git/ref/heads/#{BRANCH}"
+    repo_api.sequence("GET", branch_path,
+                      { :status => 404 },
+                      { :status => 200, :body => { "object" => { "sha" => COMMIT_SHA } } },
+                      { :status => 200, :body => { "object" => { "sha" => current_branch_sha } } })
+    repo_api.stub("GET", branch_path, body: { "object" => { "sha" => current_branch_sha } })
+    repo_api.stub("GET", "/repos/orang-gaboets/octostate-control/commits/#{MAIN_SHA}",
+                  body: { "commit" => { "tree" => { "sha" => MAIN_TREE_SHA } } })
+    repo_api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/18/files?per_page=100&page=1",
+                  body: [{ "filename" => FILE, "sha" => BLOB_SHA, "status" => "added" }])
+    repo_api.stub("GET", "/repos/orang-gaboets/octostate-control/commits/#{COMMIT_SHA}",
+                  body: { "parents" => [{ "sha" => MAIN_SHA }],
+                          "commit" => { "tree" => { "sha" => TREE_SHA } } })
+    repo_api.stub("GET", "/repos/orang-gaboets/octostate-control/git/trees/#{TREE_SHA}?recursive=1",
+                  body: { "truncated" => false,
+                          "tree" => [{ "path" => FILE, "mode" => file_mode, "type" => "blob", "sha" => BLOB_SHA }] })
+    repo_api.stub("GET", "/repos/orang-gaboets/octostate-control/git/blobs/#{BLOB_SHA}",
+                  body: { "encoding" => "base64", "content" => Base64.strict_encode64(file_bytes) })
+
+    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/git/blobs", status: 201, body: { "sha" => BLOB_SHA })
+    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/git/trees", status: 201, body: { "sha" => TREE_SHA })
+    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/git/commits", status: 201, body: { "sha" => COMMIT_SHA })
+    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/git/refs", status: 201,
+                   body: { "object" => { "sha" => COMMIT_SHA } })
+    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/pulls", status: 201, body: pull_body)
+  end
+
   def test_authorizes_both_original_and_rerun_actors_before_inventory
     api = membership_api(:active, :active)
 
@@ -424,21 +472,9 @@ class BootstrapOrganizationTest < Minitest::Test
   def test_publication_creates_a_single_file_commit_and_pull_request
     org_api = membership_api(:active, :active)
     repo_api = FakeAPI.new
-    seed_empty_preflight(repo_api)
-    repo_api.sequence("GET", "/repos/orang-gaboets/octostate-control/git/ref/heads/#{BRANCH}",
-                      { :status => 404 }, { :status => 200, :body => { "object" => { "sha" => COMMIT_SHA } } })
-    repo_api.stub("GET", "/repos/orang-gaboets/octostate-control/commits/#{MAIN_SHA}",
-                  body: { "commit" => { "tree" => { "sha" => MAIN_TREE_SHA } } })
-
     write_api = FakeAPI.new
-    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/git/blobs", status: 201, body: { "sha" => BLOB_SHA })
-    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/git/trees", status: 201, body: { "sha" => TREE_SHA })
-    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/git/commits", status: 201, body: { "sha" => COMMIT_SHA })
-    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/git/refs", status: 201,
-                   body: { "object" => { "sha" => COMMIT_SHA } })
     pr_url = "https://github.com/orang-gaboets/octostate-control/pull/18"
-    write_api.stub("POST", "/repos/orang-gaboets/octostate-control/pulls", status: 201,
-                   body: { "html_url" => pr_url })
+    seed_publication_apis(repo_api, write_api, created_pull_response)
 
     result = BO.publish!(org_api, repo_api, write_api, "original,rerunner", DIGEST, MAIN_SHA, YAML_BYTES)
 
@@ -453,6 +489,72 @@ class BootstrapOrganizationTest < Minitest::Test
     assert_equal "main", write_api.calls.last.last["base"]
     assert_equal BRANCH, write_api.calls.last.last["head"]
     assert org_api.calls.length >= 4
+    assert repo_api.calls.any? { |_method, path, _| path == "/repos/orang-gaboets/octostate-control/pulls/18/files?per_page=100&page=1" }
+    assert repo_api.calls.any? { |_method, path, _| path == "/repos/orang-gaboets/octostate-control/git/trees/#{TREE_SHA}?recursive=1" }
+  end
+
+  def test_publication_rejects_a_created_pull_request_based_on_a_different_main_sha
+    org_api = membership_api(:active, :active)
+    repo_api = FakeAPI.new
+    write_api = FakeAPI.new
+    seed_publication_apis(repo_api, write_api, created_pull_response(base_sha: "9" * 40))
+
+    error = assert_raises(BO::Error) do
+      BO.publish!(org_api, repo_api, write_api, "original,rerunner", DIGEST, MAIN_SHA, YAML_BYTES)
+    end
+
+    assert_match(/triage/, error.message)
+    assert_equal 5, write_api.calls.length
+    refute write_api.calls.any? { |method, _path, _| method == "DELETE" }
+  end
+
+  def test_publication_rejects_created_pull_with_unexpected_head_repository_or_contents
+    variants = [
+      { "pull" => created_pull_response(head_sha: "9" * 40), "file_bytes" => YAML_BYTES },
+      { "pull" => created_pull_response(head_repo: "untrusted/octostate-control"), "file_bytes" => YAML_BYTES },
+      { "pull" => created_pull_response, "file_bytes" => "unreviewed content\n" },
+      { "pull" => created_pull_response, "file_bytes" => YAML_BYTES, "file_mode" => "100755" }
+    ]
+
+    variants.each do |variant|
+      org_api = membership_api(:active, :active)
+      repo_api = FakeAPI.new
+      write_api = FakeAPI.new
+      seed_publication_apis(repo_api, write_api, variant.fetch("pull"),
+                            file_bytes: variant.fetch("file_bytes"), file_mode: variant.fetch("file_mode", "100644"))
+
+      error = assert_raises(BO::Error) do
+        BO.publish!(org_api, repo_api, write_api, "original,rerunner", DIGEST, MAIN_SHA, YAML_BYTES)
+      end
+
+      assert_match(/triage/, error.message)
+      assert_equal 5, write_api.calls.length
+      refute write_api.calls.any? { |method, _path, _| method == "DELETE" }
+    end
+  end
+
+  def test_publication_stops_if_main_or_branch_moves_after_pull_creation
+    variants = [
+      { "current_main_sha" => "9" * 40 },
+      { "current_branch_sha" => "8" * 40 }
+    ]
+
+    variants.each do |variant|
+      org_api = membership_api(:active, :active)
+      repo_api = FakeAPI.new
+      write_api = FakeAPI.new
+      seed_publication_apis(repo_api, write_api, created_pull_response,
+                            current_main_sha: variant.fetch("current_main_sha", MAIN_SHA),
+                            current_branch_sha: variant.fetch("current_branch_sha", COMMIT_SHA))
+
+      error = assert_raises(BO::Error) do
+        BO.publish!(org_api, repo_api, write_api, "original,rerunner", DIGEST, MAIN_SHA, YAML_BYTES)
+      end
+
+      assert_match(/changed/, error.message)
+      assert_equal 5, write_api.calls.length
+      refute write_api.calls.any? { |method, _path, _| method == "DELETE" }
+    end
   end
 
   def test_publication_stops_if_main_changed_before_writing
