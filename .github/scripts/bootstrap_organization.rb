@@ -96,6 +96,23 @@ module BootstrapOrganization
     raise Error, "Bootstrap is disabled; set BOOTSTRAP_ENABLED to exact lowercase true only after setup review." unless enabled?(ENV["BOOTSTRAP_ENABLED"])
   end
 
+  def self.verify_trusted_main!(api, execution_sha)
+    unless execution_sha.is_a?(String) && execution_sha.match?(/\A[0-9a-f]{40,64}\z/)
+      raise Error, "The workflow revision could not be verified; bootstrap stopped before credentials were minted."
+    end
+
+    main_ref = json_body!(api.request("GET", "#{API_ROOT}/git/ref/heads/main"))
+    unless main_ref.dig("object", "sha") == execution_sha
+      raise Error, "The workflow revision is no longer the current main revision; bootstrap stopped before credentials were minted."
+    end
+
+    execution_sha
+  rescue Error
+    raise
+  rescue StandardError
+    raise Error, "The workflow revision could not be verified; bootstrap stopped before credentials were minted."
+  end
+
   def self.expected_digest!(value)
     unless value.is_a?(String) && value.match?(/\A[0-9a-f]{64}\z/)
       raise Error, "The private approved SHA-256 setting is missing or malformed."
@@ -543,6 +560,8 @@ module BootstrapOrganization
     case command
     when "gate"
       gate!
+    when "verify-main"
+      verify_trusted_main!(api_from_env("GITHUB_TOKEN"), ENV["GITHUB_SHA"])
     when "authorize"
       authorize_actors!(api_from_env("OCTOSTATE_GITHUB_TOKEN"), ENV["BOOTSTRAP_ACTORS"])
     when "preflight"

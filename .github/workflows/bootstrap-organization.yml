@@ -21,7 +21,7 @@ jobs:
       - name: Check out trusted main workflow
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: main
+          ref: ${{ github.sha }}
           fetch-depth: 1
           persist-credentials: false
 
@@ -34,6 +34,12 @@ jobs:
         env:
           BOOTSTRAP_ENABLED: ${{ vars.BOOTSTRAP_ENABLED }}
         run: ruby .github/scripts/bootstrap_organization.rb gate
+
+      - name: Confirm workflow revision is current main before organization credentials
+        id: trust-before-reader
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ruby .github/scripts/bootstrap_organization.rb verify-main
 
       - name: Download and verify Octostate
         shell: bash
@@ -114,6 +120,13 @@ jobs:
           OCTOSTATE_GITHUB_TOKEN: ${{ steps.organization-token.outputs.token }}
           BOOTSTRAP_ACTORS: ${{ github.actor }},${{ github.triggering_actor }}
         run: ruby .github/scripts/bootstrap_organization.rb authorize
+
+      - name: Confirm workflow revision is current main before writer credentials
+        id: trust-before-writer
+        if: steps.final-audit.outputs.state == 'generate'
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: ruby .github/scripts/bootstrap_organization.rb verify-main
 
       - name: Mint control-repository writer token
         id: writer-token

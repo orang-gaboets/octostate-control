@@ -143,6 +143,24 @@ class BootstrapOrganizationTest < Minitest::Test
     end
   end
 
+  def test_trusted_workflow_revision_must_match_current_main
+    api = FakeAPI.new
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/git/ref/heads/main",
+             body: { "object" => { "sha" => MAIN_SHA } })
+
+    assert_equal MAIN_SHA, BO.verify_trusted_main!(api, MAIN_SHA)
+    assert_equal [["GET", "/repos/orang-gaboets/octostate-control/git/ref/heads/main", nil]], api.calls
+  end
+
+  def test_trusted_workflow_revision_rejects_stale_or_invalid_sha
+    api = FakeAPI.new
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/git/ref/heads/main",
+             body: { "object" => { "sha" => MAIN_SHA } })
+
+    assert_raises(BO::Error) { BO.verify_trusted_main!(api, "9" * 40) }
+    assert_raises(BO::Error) { BO.verify_trusted_main!(api, "invalid") }
+  end
+
   def test_accepts_reviewed_public_visible_configuration
     assert_equal DIGEST, BO.validate_generated_config!(YAML_BYTES, DIGEST)
   end
@@ -573,6 +591,8 @@ class BootstrapOrganizationTest < Minitest::Test
     names = steps.map { |step| step["name"] }
     reader = steps.find { |step| step["id"] == "organization-token" }
     writer = steps.find { |step| step["id"] == "writer-token" }
+    reader_revision_check = steps.find { |step| step["id"] == "trust-before-reader" }
+    writer_revision_check = steps.find { |step| step["id"] == "trust-before-writer" }
     writer_permissions = writer.fetch("with").select { |key, _| key.start_with?("permission-") }
 
     assert_equal ["workflow_dispatch"], triggers.keys
@@ -591,6 +611,11 @@ class BootstrapOrganizationTest < Minitest::Test
                  reader.fetch("with").select { |key, _| key.start_with?("permission-") })
     assert steps.select { |step| step["uses"] }.all? { |step| step["uses"].match?(/@[0-9a-f]{40}\z/) }
     checkout = steps.find { |step| step["name"] == "Check out trusted main workflow" }
+    assert_equal "${{ github.sha }}", checkout.fetch("with").fetch("ref")
     assert_equal false, checkout.fetch("with").fetch("persist-credentials")
+    assert_equal "ruby .github/scripts/bootstrap_organization.rb verify-main", reader_revision_check["run"]
+    assert_equal "ruby .github/scripts/bootstrap_organization.rb verify-main", writer_revision_check["run"]
+    assert_operator names.index(reader_revision_check["name"]), :<, names.index("Mint read-only organization discovery token")
+    assert_operator names.index(writer_revision_check["name"]), :<, names.index("Mint control-repository writer token")
   end
 end
