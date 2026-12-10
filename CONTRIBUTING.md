@@ -31,7 +31,7 @@ Member invitation, team creation, and other organization-request forms are not a
 
 ## From request to approved change
 
-Once repository-request handling exists, maintainers will triage the request and prepare a proposal PR that shows the desired-state change. That request form and issue-to-PR automation are outside [Issue #1](https://github.com/orang-gaboets/octostate-control/issues/1) and [Issue #2](https://github.com/orang-gaboets/octostate-control/issues/2) and are not implemented yet. A proposal PR is expected to run the planned [Issue #2](https://github.com/orang-gaboets/octostate-control/issues/2) configuration validation and read-only preflight, then receive human maintainer review. Preflight is not an apply. Any future live apply must run separately after merge with its own organization-write credential.
+Once repository-request handling exists, maintainers will triage the request and prepare a proposal PR that shows the desired-state change. That request form and issue-to-PR automation are outside [Issue #1](https://github.com/orang-gaboets/octostate-control/issues/1) and [Issue #2](https://github.com/orang-gaboets/octostate-control/issues/2) and are not implemented yet. The `.github/workflows/validate.yml` workflow validates the fixed `config/organization.yaml` path. Before it is enforced, maintainers must configure its Actions event policy, environments, Apps, and required status rule as described below. Preflight is not an apply. Any future live apply must run separately after merge with its own organization-write credential.
 
 [Issue #1](https://github.com/orang-gaboets/octostate-control/issues/1) separately proposes a manually triggered initial bootstrap that creates a baseline PR. It is read-only against the organization; it does not merge or apply the baseline.
 
@@ -54,7 +54,28 @@ Use `docs` for documentation, `feat` for a requested capability, and `fix` for a
 ## Review, testing, and approval
 
 - Submit changes through a PR and wait for a human maintainer review. Do not approve or merge your own change.
-- Run checks relevant to the changed files and describe what you ran. The target repository does not yet have configuration/workflow checks; do not claim planned checks have passed.
-- When workflow or configuration behavior is added, tests must cover untrusted PR changes, credential separation, stale revisions, and the read-only nature of preflight as required by [Issue #2](https://github.com/orang-gaboets/octostate-control/issues/2).
+- Run checks relevant to the changed files and describe what you ran. Run workflow-helper tests with `python3 -m unittest discover -s tests -v`.
+- Workflow changes must preserve the trusted-main checkout, credential separation, revision checks, public-output limits, and read-only preflight boundary.
 - The default CODEOWNERS owner is `@orang-gaboets/octostate-control-maintainers`, currently visible with `maintain` access. This confirms repository access for code-owner review but does not establish bootstrap eligibility; maintainers must separately verify active authorized membership and the remaining prerequisites in [Issue #1](https://github.com/orang-gaboets/octostate-control/issues/1). After `.github/CODEOWNERS` merges, maintainers must enable required code-owner approval in the `main` branch ruleset.
 - Approval of a PR is separate from organization apply. No issue, label, or preflight result authorizes an apply by itself.
+
+## Pull request validation setup
+
+The workflow triggers for PRs targeting `main` when opened, updated, reopened, or retargeted. It does not filter by changed paths, so unrelated PRs receive a successful no-op gate. It checks only the exact `config/organization.yaml` entry in the current base and test-merge trees. It reads that file as data and never checks out or runs PR code.
+
+Offline validation runs for a changed configuration. Read-only live preflight runs only after offline validation passes and a maintainer approves the protected environment. The public status reports pass or failure without live resource IDs, values, counts, or raw CLI output. The PR diff shows the proposed change. Failure details stay generic in the public run because Octostate may include live identifiers or API diagnostics in its output.
+
+Before enabling the gate, a maintainer must complete these repository settings after the workflow has merged:
+
+- Allow the `pull_request_target` event only for `.github/workflows/validate.yml` in the repository Actions execution policy. GitHub blocks this event by default for public repositories.
+- Create the `octostate-preflight` environment. Require review by `octostate-control-maintainers`, enable prevent-self-review, disable administrator bypass, and restrict deployments to protected `main`.
+- Install a dedicated preflight GitHub App with repository selection set to **All repositories** so current and future repositories are covered. The workflow checks this installation setting at runtime and fails closed for a selected-repository installation because Octostate could otherwise mistake an inaccessible existing repository for a new one. Grant organization `Members: read` and repository `Administration: read` and `Metadata: read`, which the pinned Octostate preflight needs for its live reads and probes. Add the App client ID as the environment variable `OCTOSTATE_PREFLIGHT_APP_CLIENT_ID` and its private key as `OCTOSTATE_PREFLIGHT_APP_PRIVATE_KEY`.
+- Create `octostate-status`, restrict deployments to `main`, and disable administrator bypass. Install a separate status App only on `octostate-control` with `Statuses: write`. Set `OCTOSTATE_STATUS_APP_CLIENT_ID` and `OCTOSTATE_STATUS_APP_PRIVATE_KEY` in that environment.
+- Require both the `Octostate / configuration gate` status from the status App and the `Publish final gate result` job check from GitHub Actions. Require the branch to be up to date. The final job check fails if status publication or any required phase is unavailable, so an earlier successful App status cannot leave a new run mergeable. Keep the current one-approval rule, squash-only merge rule, and empty bypass list. Enable the existing CODEOWNERS approval requirement before releasing protected workflow credentials.
+- Verify both Apps' installation permissions and environment settings, then exercise an unrelated PR, an invalid configuration, a valid representative configuration, and an App-created PR. Confirm the gate appears on the latest test-merge revision and that failed or unavailable preflight cannot merge.
+
+Automations that create or update proposal PRs must use a GitHub App token or another token that triggers Actions. `GITHUB_TOKEN` does not start this trusted workflow for bot-created PRs.
+
+The workflow pins [Octostate v1.3.0](https://github.com/orang-gaboets/octostate/releases/tag/v1.3.0) and checks the release archive against the published Linux AMD64 digest. It uses `config validate` offline and `config apply --check --require-executable --expected-org orang-gaboets` for the trusted preflight. Unsupported destructive drift is reported by Octostate as skipped. The required-executable flag makes known unfulfillable desired create or update actions fail. Missing access or incomplete resource coverage also fails the gate.
+
+For a failed run, first confirm the Actions event policy allows the trusted workflow and that the workflow is using current `main`. Then check the required environment approval and each App's installation and permissions. Rerun after correcting setup or pushing a new PR revision. The public run intentionally omits raw Octostate diagnostics; maintainers with the authorized read-only App can reproduce the preflight in a protected environment.

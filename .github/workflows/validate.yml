@@ -1,0 +1,322 @@
+name: Validate Octostate configuration
+
+on:
+  pull_request_target:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+permissions: {}
+
+concurrency:
+  group: octostate-config-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  resolve:
+    name: Resolve trusted PR revision
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      base_sha: ${{ steps.resolve.outputs.base_sha }}
+      head_sha: ${{ steps.resolve.outputs.head_sha }}
+      status_sha: ${{ steps.resolve.outputs.status_sha }}
+      config_changed: ${{ steps.resolve.outputs.config_changed }}
+      config_blob_sha: ${{ steps.resolve.outputs.config_blob_sha }}
+    steps:
+      - name: Check out trusted workflow source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: trusted
+
+      - name: Resolve current PR and configuration blob
+        id: resolve
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_EVENT_ACTION: ${{ github.event.action }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 trusted/scripts/validate_pr_config.py resolve
+
+  publish-pending:
+    name: Mark the reviewed revision pending
+    needs: resolve
+    if: needs.resolve.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: octostate-status
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out trusted workflow source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: trusted
+
+      - name: Create status-only GitHub App token
+        id: status-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.OCTOSTATE_STATUS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOSTATE_STATUS_APP_PRIVATE_KEY }}
+          owner: orang-gaboets
+          repositories: octostate-control
+          permission-statuses: write
+
+      - name: Publish pending status
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_EVENT_ACTION: ${{ github.event.action }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
+          OCTOSTATE_STATUS_TOKEN: ${{ steps.status-token.outputs.token }}
+          EXPECTED_BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+          EXPECTED_HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          EXPECTED_STATUS_SHA: ${{ needs.resolve.outputs.status_sha }}
+          EXPECTED_CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
+          EXPECTED_CONFIG_BLOB_SHA: ${{ needs.resolve.outputs.config_blob_sha }}
+        run: python3 trusted/scripts/validate_pr_config.py pending
+
+  validate:
+    name: Validate desired-state configuration
+    needs:
+      - resolve
+      - publish-pending
+    if: needs.resolve.outputs.config_changed == 'true' && needs.publish-pending.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      result: ${{ steps.validate.outputs.result }}
+    steps:
+      - name: Check out trusted workflow source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: trusted
+
+      - name: Download and verify pinned Octostate
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/octostate_1.3.0_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" \
+            https://github.com/orang-gaboets/octostate/releases/download/v1.3.0/octostate_1.3.0_linux_amd64.tar.gz
+          printf '%s  %s\n' \
+            bd3c44424194704c9302549959b882fb67a017e194a6b68e1d94e3a8af84c02d \
+            "$archive" | sha256sum --check --status
+          mkdir -p "$RUNNER_TEMP/octostate"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/octostate"
+          test -x "$RUNNER_TEMP/octostate/octostate"
+          echo "$RUNNER_TEMP/octostate" >> "$GITHUB_PATH"
+
+      - name: Validate configuration offline
+        id: validate
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_EVENT_ACTION: ${{ github.event.action }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+          EXPECTED_HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          EXPECTED_STATUS_SHA: ${{ needs.resolve.outputs.status_sha }}
+          EXPECTED_CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
+          EXPECTED_CONFIG_BLOB_SHA: ${{ needs.resolve.outputs.config_blob_sha }}
+        run: python3 trusted/scripts/validate_pr_config.py validate
+
+  preflight:
+    name: Trusted read-only organization preflight
+    needs:
+      - resolve
+      - publish-pending
+      - validate
+    if: needs.resolve.outputs.config_changed == 'true' && needs.validate.result == 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment:
+      name: octostate-preflight
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    outputs:
+      result: ${{ steps.preflight.outputs.result }}
+    steps:
+      - name: Check out trusted workflow source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: trusted
+
+      - name: Create read-only organization GitHub App token
+        id: preflight-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.OCTOSTATE_PREFLIGHT_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOSTATE_PREFLIGHT_APP_PRIVATE_KEY }}
+          owner: orang-gaboets
+          permission-administration: read
+          permission-members: read
+          permission-metadata: read
+
+      - name: Download and verify pinned Octostate
+        run: |
+          set -euo pipefail
+          archive="$RUNNER_TEMP/octostate_1.3.0_linux_amd64.tar.gz"
+          curl --fail --silent --show-error --location --retry 3 \
+            --output "$archive" \
+            https://github.com/orang-gaboets/octostate/releases/download/v1.3.0/octostate_1.3.0_linux_amd64.tar.gz
+          printf '%s  %s\n' \
+            bd3c44424194704c9302549959b882fb67a017e194a6b68e1d94e3a8af84c02d \
+            "$archive" | sha256sum --check --status
+          mkdir -p "$RUNNER_TEMP/octostate"
+          tar -xzf "$archive" -C "$RUNNER_TEMP/octostate"
+          test -x "$RUNNER_TEMP/octostate/octostate"
+          echo "$RUNNER_TEMP/octostate" >> "$GITHUB_PATH"
+
+      - name: Run read-only preflight for the reviewed revision
+        id: preflight
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_EVENT_ACTION: ${{ github.event.action }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
+          OCTOSTATE_GITHUB_TOKEN: ${{ steps.preflight-token.outputs.token }}
+          OCTOSTATE_PREFLIGHT_APP_CLIENT_ID: ${{ vars.OCTOSTATE_PREFLIGHT_APP_CLIENT_ID }}
+          OCTOSTATE_PREFLIGHT_APP_PRIVATE_KEY: ${{ secrets.OCTOSTATE_PREFLIGHT_APP_PRIVATE_KEY }}
+          OCTOSTATE_PREFLIGHT_INSTALLATION_ID: ${{ steps.preflight-token.outputs.installation-id }}
+          EXPECTED_BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+          EXPECTED_HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          EXPECTED_STATUS_SHA: ${{ needs.resolve.outputs.status_sha }}
+          EXPECTED_CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
+          EXPECTED_CONFIG_BLOB_SHA: ${{ needs.resolve.outputs.config_blob_sha }}
+        run: python3 trusted/scripts/validate_pr_config.py preflight
+
+  publish-result:
+    name: Publish final gate result
+    needs:
+      - resolve
+      - publish-pending
+      - validate
+      - preflight
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    environment:
+      name: octostate-status
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - name: Check out trusted workflow source
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          ref: ${{ github.workflow_sha }}
+          persist-credentials: false
+          path: trusted
+
+      - name: Summarize gate result and static coverage
+        env:
+          RESOLUTION_RESULT: ${{ needs.resolve.result }}
+          PENDING_RESULT: ${{ needs.publish-pending.result }}
+          VALIDATION_RESULT: ${{ needs.validate.result }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
+        run: |
+          {
+            echo '## Octostate configuration gate'
+            echo
+            echo 'The proposed desired-state change is shown in the PR diff. The gate intentionally omits live resource names, identifiers, counts, and CLI diagnostics.'
+            echo
+            echo '### Static coverage for Octostate v1.3.0'
+            echo
+            echo 'The preflight reads organization members and pending invitations, repositories, teams, team memberships with direct, inherited, or unknown origin, and team repository permissions. It checks supported create and update actions without writing to GitHub. Delete and remove drift is reported as skipped and does not fail `--require-executable`. Unresolved team membership origins make desired create or update actions fail. The workflow requires the preflight App installation to have All repositories access.'
+            echo
+            echo 'The preflight fails unless the read-only App installation covers All repositories in the organization.'
+            echo
+            if [[ "$RESOLUTION_RESULT" != success ]]; then
+              echo 'Gate result: trusted PR revision resolution failed.'
+            elif [[ "$PENDING_RESULT" != success ]]; then
+              echo 'Gate result: the pending status could not be published.'
+            elif [[ "$CONFIG_CHANGED" == true && "$VALIDATION_RESULT" != success ]]; then
+              echo 'Gate result: offline configuration validation did not pass.'
+            elif [[ "$CONFIG_CHANGED" == true && "$PREFLIGHT_RESULT" != success ]]; then
+              echo 'Gate result: read-only preflight did not pass or was unavailable.'
+            else
+              echo 'Gate result: see the `Octostate / configuration gate` commit status.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create status-only GitHub App token
+        id: status-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc
+        with:
+          client-id: ${{ vars.OCTOSTATE_STATUS_APP_CLIENT_ID }}
+          private-key: ${{ secrets.OCTOSTATE_STATUS_APP_PRIVATE_KEY }}
+          owner: orang-gaboets
+          repositories: octostate-control
+          permission-statuses: write
+
+      - name: Publish gate outcome without live-state details
+        env:
+          GITHUB_REPOSITORY: ${{ github.repository }}
+          GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
+          GITHUB_EVENT_ACTION: ${{ github.event.action }}
+          GITHUB_RUN_ID: ${{ github.run_id }}
+          GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
+          GH_TOKEN: ${{ github.token }}
+          OCTOSTATE_STATUS_TOKEN: ${{ steps.status-token.outputs.token }}
+          EXPECTED_BASE_SHA: ${{ needs.resolve.outputs.base_sha }}
+          EXPECTED_HEAD_SHA: ${{ needs.resolve.outputs.head_sha }}
+          EXPECTED_STATUS_SHA: ${{ needs.resolve.outputs.status_sha }}
+          EXPECTED_CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
+          EXPECTED_CONFIG_BLOB_SHA: ${{ needs.resolve.outputs.config_blob_sha }}
+          RESOLUTION_RESULT: ${{ needs.resolve.result }}
+          VALIDATION_RESULT: ${{ needs.validate.outputs.result }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.outputs.result }}
+        run: python3 trusted/scripts/validate_pr_config.py publish
+
+      - name: Fail the required gate check unless every required phase passed
+        if: always()
+        env:
+          RESOLUTION_RESULT: ${{ needs.resolve.result }}
+          PENDING_RESULT: ${{ needs.publish-pending.result }}
+          VALIDATION_RESULT: ${{ needs.validate.result }}
+          PREFLIGHT_RESULT: ${{ needs.preflight.result }}
+          CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
+        run: |
+          if [[ "$RESOLUTION_RESULT" != success || "$PENDING_RESULT" != success ]]; then
+            exit 1
+          fi
+          if [[ "$CONFIG_CHANGED" == true && ( "$VALIDATION_RESULT" != success || "$PREFLIGHT_RESULT" != success ) ]]; then
+            exit 1
+          fi
