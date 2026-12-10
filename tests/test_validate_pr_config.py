@@ -1,6 +1,9 @@
 import base64
 import json
+import subprocess
+import tempfile
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -10,6 +13,7 @@ from scripts.validate_pr_config import (
     Candidate,
     GateError,
     GitHubAPI,
+    app_jwt,
     config_blob,
     decode_config_blob,
     publish_status,
@@ -260,11 +264,17 @@ class GitHubAPIResponseTests(unittest.TestCase):
 
 class PreflightInstallationTests(unittest.TestCase):
     class Response:
-        def __init__(self, selection="all", account="orang-gaboets", suspended_at=None):
+        def __init__(
+            self,
+            selection="all",
+            account="orang-gaboets",
+            suspended_at=None,
+            target_type="Organization",
+        ):
             self.payload = json.dumps(
                 {
                     "account": {"login": account},
-                    "target_type": "Organization",
+                    "target_type": target_type,
                     "repository_selection": selection,
                     "suspended_at": suspended_at,
                 }
@@ -319,6 +329,96 @@ class PreflightInstallationTests(unittest.TestCase):
 
         with self.assertRaises(GateError):
             verify_preflight_installation_scope()
+
+    @patch.dict(
+        "os.environ",
+        {
+            "OCTOSTATE_PREFLIGHT_APP_CLIENT_ID": "app-client-id",
+            "OCTOSTATE_PREFLIGHT_APP_PRIVATE_KEY": "-----BEGIN PRIVATE KEY-----\\nkey\\n-----END PRIVATE KEY-----",
+            "OCTOSTATE_PREFLIGHT_INSTALLATION_ID": "12345",
+        },
+        clear=False,
+    )
+    @patch("scripts.validate_pr_config.urlopen")
+    @patch("scripts.validate_pr_config.subprocess.run")
+    def test_wrong_account_user_and_suspended_installations_fail_closed(self, run, urlopen):
+        run.return_value = SimpleNamespace(returncode=0, stdout=b"signature", stderr=b"")
+        for response in (
+            self.Response(account="another-org"),
+            self.Response(target_type="User"),
+            self.Response(suspended_at="2026-01-01T00:00:00Z"),
+        ):
+            with self.subTest(response=response.payload):
+                urlopen.return_value = response
+                with self.assertRaises(GateError):
+                    verify_preflight_installation_scope()
+
+
+class AppJWTTests(unittest.TestCase):
+    def test_app_jwt_has_valid_rs256_signature_and_short_lived_claims(self):
+        with tempfile.TemporaryDirectory(prefix="octostate-jwt-test-") as directory:
+            private_key_path = Path(directory) / "private.pem"
+            public_key_path = Path(directory) / "public.pem"
+            signature_path = Path(directory) / "signature.bin"
+            generated = subprocess.run(
+                [
+                    "openssl",
+                    "genpkey",
+                    "-algorithm",
+                    "RSA",
+                    "-pkeyopt",
+                    "rsa_keygen_bits:2048",
+                    "-out",
+                    str(private_key_path),
+                ],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(generated.returncode, 0)
+
+            exported = subprocess.run(
+                ["openssl", "pkey", "-in", str(private_key_path), "-pubout", "-out", str(public_key_path)],
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(exported.returncode, 0)
+
+            now = 1_700_000_000
+            with patch("scripts.validate_pr_config.time.time", return_value=now):
+                token = app_jwt("app-client-id", private_key_path.read_text(encoding="utf-8"))
+
+            header_part, claims_part, signature_part = token.split(".")
+
+            def decode_part(part):
+                padded = part + "=" * (-len(part) % 4)
+                return json.loads(base64.urlsafe_b64decode(padded))
+
+            self.assertEqual(decode_part(header_part), {"alg": "RS256", "typ": "JWT"})
+            claims = decode_part(claims_part)
+            self.assertEqual(claims, {"iat": now - 60, "exp": now + 300, "iss": "app-client-id"})
+
+            signature_path.write_bytes(base64.urlsafe_b64decode(signature_part + "=" * (-len(signature_part) % 4)))
+            verified = subprocess.run(
+                [
+                    "openssl",
+                    "dgst",
+                    "-sha256",
+                    "-verify",
+                    str(public_key_path),
+                    "-signature",
+                    str(signature_path),
+                ],
+                input=f"{header_part}.{claims_part}".encode("ascii"),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+                timeout=15,
+                check=False,
+            )
+            self.assertEqual(verified.returncode, 0)
 
 
 class FakeAPI:
