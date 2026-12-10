@@ -346,14 +346,16 @@ class BootstrapOrganizationTest < Minitest::Test
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1", body: [{
       "number" => 12,
       "state" => "open",
-      "head" => { "ref" => BRANCH }
+      "head" => { "ref" => "unrelated/docs-update" }
     }])
     first_files = (1..100).map { |number| { "filename" => "notes/#{number}.txt", "status" => "added" } }
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/12/files?per_page=100&page=1", body: first_files)
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/12/files?per_page=100&page=2",
              body: [{ "filename" => FILE, "sha" => BLOB_SHA, "status" => "added" }])
 
-    assert_raises(BO::Error) { BO.preflight!(api, DIGEST) }
+    error = assert_raises(BO::Error) { BO.preflight!(api, DIGEST) }
+
+    assert_match(/Existing baseline or related pull request/, error.message)
     assert api.calls.any? { |_method, path, _| path.end_with?("page=2") }
   end
 
