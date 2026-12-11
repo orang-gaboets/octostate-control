@@ -470,10 +470,11 @@ class AppJWTTests(unittest.TestCase):
 class FakeAPI:
     repository = REPOSITORY
 
-    def __init__(self, candidate, *, run_status="in_progress", run_attempt=1):
+    def __init__(self, candidate, *, run_status="in_progress", run_attempt=1, run_conclusion=None):
         self.candidate = candidate
         self.run_status = run_status
         self.run_attempt = run_attempt
+        self.run_conclusion = run_conclusion
         self.calls = []
 
     def current_candidate(self):
@@ -485,7 +486,11 @@ class FakeAPI:
 
     def get(self, path):
         if "/actions/runs/" in path:
-            return {"status": self.run_status, "run_attempt": self.run_attempt}
+            return {
+                "status": self.run_status,
+                "conclusion": self.run_conclusion,
+                "run_attempt": self.run_attempt,
+            }
         return {"state": "open", "base": {"sha": BASE}, "head": {"sha": HEAD}}
 
 
@@ -505,7 +510,7 @@ class CandidateBindingTests(unittest.TestCase):
     @patch("scripts.validate_pr_config.publish_status")
     def test_pending_requires_the_candidate_resolved_by_the_first_job(self, status):
         api = FakeAPI(self.candidate)
-        stale = Candidate(BASE, HEAD, MERGE, OLD_BLOB, True)
+        stale = Candidate(BASE, HEAD, "f" * 64, NEW_BLOB, True)
         with patch.dict("os.environ", self.expected_environment(stale), clear=False):
             with self.assertRaises(GateError):
                 publish_pending(api, event())
@@ -702,7 +707,7 @@ class StatusTests(unittest.TestCase):
     )
     @patch("scripts.validate_pr_config.GitHubAPI")
     def test_cancelled_run_cannot_publish_a_status(self, api_class):
-        api = FakeAPI(self.candidate, run_status="completed")
+        api = FakeAPI(self.candidate, run_status="completed", run_conclusion="cancelled")
 
         with self.assertRaises(GateError):
             publish_status(api, "failure", self.candidate, event())
