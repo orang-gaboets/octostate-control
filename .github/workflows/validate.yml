@@ -255,7 +255,7 @@ jobs:
           {
             echo '## Octostate configuration gate'
             echo
-            echo 'The proposed desired-state change is shown in the PR diff. The gate intentionally omits live resource names, identifiers, counts, and CLI diagnostics.'
+            echo 'The proposed desired-state change is shown in the PR diff. The gate intentionally omits live resource names, identifiers, action categories, counts, and CLI diagnostics.'
             echo
             echo '### Static coverage for Octostate v1.3.0'
             echo
@@ -301,6 +301,7 @@ jobs:
           EXPECTED_CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
           EXPECTED_CONFIG_BLOB_SHA: ${{ needs.resolve.outputs.config_blob_sha }}
           RESOLUTION_RESULT: ${{ needs.resolve.result }}
+          PENDING_RESULT: ${{ needs.publish-pending.result }}
           VALIDATION_RESULT: ${{ needs.validate.outputs.result }}
           PREFLIGHT_RESULT: ${{ needs.preflight.outputs.result }}
         run: python3 trusted/scripts/validate_pr_config.py publish

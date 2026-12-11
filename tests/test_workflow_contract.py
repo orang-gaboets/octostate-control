@@ -68,7 +68,7 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("cannot verify effective membership", summary)
         self.assertNotIn("team memberships with direct, inherited, or unknown origin", summary)
         self.assertIn("did not pass or was unavailable", summary)
-        self.assertIn("omits live resource names, identifiers, counts, and CLI diagnostics", summary)
+        self.assertIn("omits live resource names, identifiers, action categories, counts, and CLI diagnostics", summary)
         self.assertNotIn("tee ", summary)
         self.assertNotIn("upload-artifact", self.source)
 
@@ -77,7 +77,7 @@ class WorkflowContractTests(unittest.TestCase):
 
         self.assertIn('"checked_actions"', helper)
         self.assertIn('"skipped_actions"', helper)
-        self.assertIn("resource names, identifiers, values, counts, and raw Octostate output", helper)
+        self.assertIn("live organization resource and action details", helper)
         self.assertIn("write_step_summary(summary)", helper)
 
     def test_final_gate_job_fails_if_a_required_phase_or_status_publication_fails(self):
@@ -89,6 +89,11 @@ class WorkflowContractTests(unittest.TestCase):
         self.assertIn("VALIDATION_RESULT", result)
         self.assertIn("PREFLIGHT_RESULT", result)
         self.assertIn("exit 1", result)
+
+    def test_final_status_receives_pending_publication_result(self):
+        result = self.job("publish-result")
+
+        self.assertIn("PENDING_RESULT: ${{ needs.publish-pending.result }}", result)
 
 
 if __name__ == "__main__":

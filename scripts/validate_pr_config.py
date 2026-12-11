@@ -31,15 +31,6 @@ API_TIMEOUT_SECONDS = 30
 CLI_TIMEOUT_SECONDS = 180
 SHA_PATTERN = re.compile(r"(?:[0-9a-f]{40}|[0-9a-f]{64})\Z")
 PR_ACTIONS = {"opened", "synchronize", "reopened", "edited"}
-PREFLIGHT_RESOURCE_TYPES = {
-    "repository": "repository",
-    "team": "team",
-    "organization_member": "organization membership",
-    "invite": "invitation",
-    "team_member": "team membership",
-    "team_repo_permission": "team repository permission",
-}
-PREFLIGHT_OPERATIONS = {"create", "update", "delete", "remove"}
 
 
 class GateError(Exception):
@@ -172,32 +163,24 @@ def preflight_summary(output: bytes) -> str:
     if not isinstance(result, dict) or result.get("status") != "check":
         raise GateError()
     data = result.get("data")
-    if not isinstance(data, dict):
+    if (
+        not isinstance(data, dict)
+        or not isinstance(data.get("checked_actions"), list)
+        or not isinstance(data.get("skipped_actions"), list)
+    ):
         raise GateError()
-
-    sections = []
-    for key, title in (("checked_actions", "Checked action types"), ("skipped_actions", "Skipped action types")):
-        actions = data.get(key)
-        if not isinstance(actions, list):
-            raise GateError()
-        labels = set()
-        for action in actions:
-            if not isinstance(action, dict):
-                raise GateError()
-            resource_type = action.get("resource_type")
-            operation = action.get("operation")
-            if resource_type not in PREFLIGHT_RESOURCE_TYPES or operation not in PREFLIGHT_OPERATIONS:
-                raise GateError()
-            labels.add(f"{PREFLIGHT_RESOURCE_TYPES[resource_type]} {operation}")
-        sections.append(f"{title}: {', '.join(sorted(labels)) if labels else 'none'}")
+    if any(
+        not isinstance(action, dict)
+        for actions in (data["checked_actions"], data["skipped_actions"])
+        for action in actions
+    ):
+        raise GateError()
 
     return "\n".join(
         (
             "## Read-only preflight summary",
             "",
-            "This summary omits resource names, identifiers, values, counts, and raw Octostate output.",
-            "",
-            *sections,
+            "The preflight passed. This workflow summary omits live organization resource and action details.",
         )
     )
 
@@ -423,6 +406,28 @@ def load_expected_candidate(api: GitHubAPI) -> Candidate:
     return candidate
 
 
+def publish_pending(api: GitHubAPI, event: dict):
+    candidate = load_expected_candidate(api)
+    publish_status(api, "pending", candidate, event)
+
+
+def final_status_state(
+    *,
+    resolution_result: str,
+    pending_result: str,
+    candidate: Candidate | None,
+    validation_result: str,
+    preflight_result: str,
+) -> str:
+    if resolution_result != "success" or pending_result != "success" or candidate is None:
+        return "failure"
+    if not candidate.config_changed:
+        return "success"
+    if validation_result == "passed" and preflight_result == "passed":
+        return "success"
+    return "failure"
+
+
 def run_cli(api: GitHubAPI, candidate: Candidate, command: str) -> str | None:
     if not candidate.config_changed or not candidate.config_blob_sha:
         raise GateError()
@@ -583,8 +588,7 @@ def main(argv: list[str] | None = None) -> int:
             raise GateError()
         event = json.loads(Path(event_path).read_text(encoding="utf-8"))
         if arguments.command == "pending":
-            candidate, _ = api.current_candidate()
-            publish_status(api, "pending", candidate, event)
+            publish_pending(api, event)
             return 0
 
         resolution_succeeded = os.environ.get("RESOLUTION_RESULT") == "success"
@@ -594,15 +598,13 @@ def main(argv: list[str] | None = None) -> int:
             except GateError:
                 candidate = None
 
-        state = "failure"
-        if resolution_succeeded and candidate is not None:
-            if not candidate.config_changed:
-                state = "success"
-            elif (
-                os.environ.get("VALIDATION_RESULT") == "passed"
-                and os.environ.get("PREFLIGHT_RESULT") == "passed"
-            ):
-                state = "success"
+        state = final_status_state(
+            resolution_result=os.environ.get("RESOLUTION_RESULT", ""),
+            pending_result=os.environ.get("PENDING_RESULT", ""),
+            candidate=candidate,
+            validation_result=os.environ.get("VALIDATION_RESULT", ""),
+            preflight_result=os.environ.get("PREFLIGHT_RESULT", ""),
+        )
         publish_status(api, state, candidate, event)
         return 0
     except Exception:

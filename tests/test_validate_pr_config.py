@@ -16,7 +16,10 @@ from scripts.validate_pr_config import (
     app_jwt,
     config_blob,
     decode_config_blob,
+    final_status_state,
+    main,
     publish_status,
+    publish_pending,
     preflight_summary,
     resolve_candidate,
     run_cli,
@@ -129,6 +132,20 @@ class ResolveCandidateTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.resolve(event=stale_event)
 
+    def test_old_event_base_fails_closed_after_main_advances(self):
+        stale_event = event()
+        stale_event["pull_request"]["base"]["sha"] = "f" * 64
+        latest_pr = pull_request()
+        latest_pr["base"]["sha"] = "1" * 64
+
+        with self.assertRaises(ValueError):
+            self.resolve(
+                event=stale_event,
+                current_pr=latest_pr,
+                workflow_sha=latest_pr["base"]["sha"],
+                commit=merge_commit(parent_base=latest_pr["base"]["sha"]),
+            )
+
     def test_workflow_from_old_base_fails_closed(self):
         with self.assertRaises(ValueError):
             self.resolve(workflow_sha="f" * 64)
@@ -203,7 +220,7 @@ class ConfigBlobTests(unittest.TestCase):
 
 
 class PreflightSummaryTests(unittest.TestCase):
-    def test_summary_exposes_only_sanitized_action_categories(self):
+    def test_summary_omits_all_live_action_categories_and_details(self):
         output = json.dumps(
             {
                 "status": "check",
@@ -234,17 +251,22 @@ class PreflightSummaryTests(unittest.TestCase):
 
         summary = preflight_summary(output)
 
-        self.assertIn("Checked action types: repository create", summary)
-        self.assertIn("Skipped action types: team repository permission remove", summary)
+        self.assertEqual(
+            summary,
+            "## Read-only preflight summary\n\n"
+            "The preflight passed. This workflow summary omits live organization resource and action details.",
+        )
         for canary in (
             "private-org-canary",
             "private-repository-canary",
             "private-message-canary",
             "private-value-canary",
             "private-team-canary",
+            "repository create",
+            "team repository permission remove",
+            "actions: 2",
         ):
             self.assertNotIn(canary, summary)
-        self.assertNotIn("actions: 2", summary)
 
     def test_non_check_result_fails_closed(self):
         output = json.dumps(
@@ -257,7 +279,7 @@ class PreflightSummaryTests(unittest.TestCase):
         with self.assertRaises(GateError):
             preflight_summary(output)
 
-    def test_unknown_action_type_fails_closed(self):
+    def test_action_category_fields_are_not_published(self):
         output = json.dumps(
             {
                 "status": "check",
@@ -269,8 +291,9 @@ class PreflightSummaryTests(unittest.TestCase):
             }
         ).encode("utf-8")
 
-        with self.assertRaises(GateError):
-            preflight_summary(output)
+        summary = preflight_summary(output)
+        self.assertNotIn("untrusted-canary", summary)
+        self.assertNotIn("create", summary)
 
 
 class GitHubAPIResponseTests(unittest.TestCase):
@@ -447,8 +470,10 @@ class AppJWTTests(unittest.TestCase):
 class FakeAPI:
     repository = REPOSITORY
 
-    def __init__(self, candidate):
+    def __init__(self, candidate, *, run_status="in_progress", run_attempt=1):
         self.candidate = candidate
+        self.run_status = run_status
+        self.run_attempt = run_attempt
         self.calls = []
 
     def current_candidate(self):
@@ -460,8 +485,105 @@ class FakeAPI:
 
     def get(self, path):
         if "/actions/runs/" in path:
-            return {"status": "in_progress", "run_attempt": 1}
+            return {"status": self.run_status, "run_attempt": self.run_attempt}
         return {"state": "open", "base": {"sha": BASE}, "head": {"sha": HEAD}}
+
+
+class CandidateBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.candidate = Candidate(BASE, HEAD, MERGE, NEW_BLOB, True)
+
+    def expected_environment(self, candidate):
+        return {
+            "EXPECTED_BASE_SHA": candidate.base_sha,
+            "EXPECTED_HEAD_SHA": candidate.head_sha,
+            "EXPECTED_STATUS_SHA": candidate.status_sha,
+            "EXPECTED_CONFIG_CHANGED": str(candidate.config_changed).lower(),
+            "EXPECTED_CONFIG_BLOB_SHA": candidate.config_blob_sha or "none",
+        }
+
+    @patch("scripts.validate_pr_config.publish_status")
+    def test_pending_requires_the_candidate_resolved_by_the_first_job(self, status):
+        api = FakeAPI(self.candidate)
+        stale = Candidate(BASE, HEAD, MERGE, OLD_BLOB, True)
+        with patch.dict("os.environ", self.expected_environment(stale), clear=False):
+            with self.assertRaises(GateError):
+                publish_pending(api, event())
+
+        status.assert_not_called()
+
+    @patch("scripts.validate_pr_config.publish_status")
+    def test_pending_publishes_only_after_expected_candidate_matches(self, status):
+        api = FakeAPI(self.candidate)
+        with patch.dict("os.environ", self.expected_environment(self.candidate), clear=False):
+            publish_pending(api, event())
+
+        status.assert_called_once_with(api, "pending", self.candidate, event())
+
+
+class FinalStatusStateTests(unittest.TestCase):
+    def test_noop_success_requires_pending_status_publication(self):
+        candidate = Candidate(BASE, HEAD, MERGE, None, False)
+
+        self.assertEqual(
+            final_status_state(
+                resolution_result="success",
+                pending_result="failure",
+                candidate=candidate,
+                validation_result="",
+                preflight_result="",
+            ),
+            "failure",
+        )
+        self.assertEqual(
+            final_status_state(
+                resolution_result="success",
+                pending_result="success",
+                candidate=candidate,
+                validation_result="",
+                preflight_result="",
+            ),
+            "success",
+        )
+
+    def test_changed_config_requires_validation_and_preflight(self):
+        candidate = Candidate(BASE, HEAD, MERGE, NEW_BLOB, True)
+        arguments = {
+            "resolution_result": "success",
+            "pending_result": "success",
+            "candidate": candidate,
+            "validation_result": "passed",
+            "preflight_result": "passed",
+        }
+
+        self.assertEqual(final_status_state(**arguments), "success")
+        self.assertEqual(final_status_state(**{**arguments, "preflight_result": "failed"}), "failure")
+        self.assertEqual(final_status_state(**{**arguments, "validation_result": "skipped"}), "failure")
+
+    def test_publish_command_marks_noop_failed_when_pending_publication_failed(self):
+        candidate = Candidate(BASE, HEAD, MERGE, None, False)
+        api = FakeAPI(candidate)
+        with tempfile.TemporaryDirectory(prefix="octostate-publish-test-") as directory:
+            event_path = Path(directory) / "event.json"
+            event_path.write_text(json.dumps(event()), encoding="utf-8")
+            environment = {
+                "GITHUB_EVENT_PATH": str(event_path),
+                "GITHUB_REPOSITORY": REPOSITORY,
+                "GH_TOKEN": "read-token",
+                "RESOLUTION_RESULT": "success",
+                "PENDING_RESULT": "failure",
+                "EXPECTED_BASE_SHA": candidate.base_sha,
+                "EXPECTED_HEAD_SHA": candidate.head_sha,
+                "EXPECTED_STATUS_SHA": candidate.status_sha,
+                "EXPECTED_CONFIG_CHANGED": "false",
+                "EXPECTED_CONFIG_BLOB_SHA": "none",
+            }
+            with patch.dict("os.environ", environment, clear=False):
+                with patch("scripts.validate_pr_config.create_api", return_value=api):
+                    with patch("scripts.validate_pr_config.publish_status") as status:
+                        self.assertEqual(main(["publish"]), 0)
+
+        status.assert_called_once_with(api, "failure", candidate, event())
 
 
 class CliInvocationTests(unittest.TestCase):
@@ -528,7 +650,8 @@ class CliInvocationTests(unittest.TestCase):
         self.assertNotIn("OCTOSTATE_PREFLIGHT_APP_PRIVATE_KEY", environment)
         self.assertNotIn("OCTOSTATE_PREFLIGHT_APP_CLIENT_ID", environment)
         self.assertNotIn("OCTOSTATE_PREFLIGHT_INSTALLATION_ID", environment)
-        self.assertIn("Checked action types: none", summary)
+        self.assertIn("The preflight passed.", summary)
+        self.assertNotIn("action types", summary)
 
     @patch("scripts.validate_pr_config.subprocess.run")
     @patch("scripts.validate_pr_config.shutil.which", return_value="/tmp/octostate")
@@ -571,6 +694,35 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(body["context"], "Octostate / configuration gate")
         self.assertEqual(body["state"], "success")
         self.assertEqual(body["description"], status_description("success"))
+
+    @patch.dict(
+        "os.environ",
+        {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1", "OCTOSTATE_STATUS_TOKEN": "status-token"},
+        clear=False,
+    )
+    @patch("scripts.validate_pr_config.GitHubAPI")
+    def test_cancelled_run_cannot_publish_a_status(self, api_class):
+        api = FakeAPI(self.candidate, run_status="completed")
+
+        with self.assertRaises(GateError):
+            publish_status(api, "failure", self.candidate, event())
+
+        api_class.assert_not_called()
+
+    @patch.dict(
+        "os.environ",
+        {"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1", "OCTOSTATE_STATUS_TOKEN": "status-token"},
+        clear=False,
+    )
+    @patch("scripts.validate_pr_config.GitHubAPI")
+    def test_status_for_a_superseded_candidate_is_rejected(self, api_class):
+        latest = Candidate(BASE, "f" * 64, "1" * 64, NEW_BLOB, True)
+        api = FakeAPI(latest)
+
+        with self.assertRaises(GateError):
+            publish_status(api, "success", self.candidate, event())
+
+        api_class.assert_not_called()
 
     @patch.dict(
         "os.environ",
