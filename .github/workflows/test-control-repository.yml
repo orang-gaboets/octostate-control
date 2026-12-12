@@ -59,3 +59,6 @@ jobs:
       - name: Run bootstrap unit tests
         if: steps.bootstrap.outputs.present == 'true'
         run: ruby .github/scripts/test_bootstrap_organization.rb
+
+      - name: Require a fresh trusted gate status
+        run: python3 -B scripts/wait_for_gate_status.py

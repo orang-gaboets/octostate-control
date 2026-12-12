@@ -26,6 +26,7 @@ from scripts.validate_pr_config import (
     status_description,
     verify_preflight_installation_scope,
 )
+from scripts.wait_for_gate_status import event_marker
 
 
 REPOSITORY = "orang-gaboets/octostate-control"
@@ -56,6 +57,7 @@ def event():
         "repository": {"full_name": REPOSITORY},
         "pull_request": {
             "number": 12,
+            "updated_at": "2026-12-12T08:50:28Z",
             "base": {"ref": "main", "sha": BASE},
             "head": {"sha": HEAD},
         },
@@ -699,6 +701,7 @@ class StatusTests(unittest.TestCase):
         self.assertEqual(body["context"], "Octostate / configuration gate")
         self.assertEqual(body["state"], "success")
         self.assertEqual(body["description"], status_description("success"))
+        self.assertIn(f"octostate_event={event_marker(event())}", body["target_url"])
 
     @patch.dict(
         "os.environ",

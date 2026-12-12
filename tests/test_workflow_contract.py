@@ -129,6 +129,14 @@ class UnprivilegedUnitWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("continue-on-error:", self.source)
         self.assertNotIn("|| true", self.source)
 
+    def test_required_job_waits_for_a_completed_status_from_the_current_pr_event(self):
+        python_tests = self.source.index("python3 -B -m unittest discover -s tests")
+        ruby_tests = self.source.index("ruby .github/scripts/test_bootstrap_organization.rb")
+        freshness_check = self.source.index("python3 -B scripts/wait_for_gate_status.py")
+
+        self.assertGreater(freshness_check, python_tests)
+        self.assertGreater(freshness_check, ruby_tests)
+
     def test_bootstrap_suite_is_required_when_bootstrap_code_is_present(self):
         for path in (
             ".github/workflows/bootstrap-organization.yml",

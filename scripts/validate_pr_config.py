@@ -20,6 +20,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
+if __package__:
+    from .wait_for_gate_status import event_marker
+else:
+    from wait_for_gate_status import event_marker
+
 
 EXPECTED_REPOSITORY = "orang-gaboets/octostate-control"
 EXPECTED_ORGANIZATION = "orang-gaboets"
@@ -543,13 +548,18 @@ def publish_status(api: GitHubAPI, state: str, candidate: Candidate | None, even
         raise GateError()
 
     status_api = GitHubAPI(token, api.repository)
+    target_url = (
+        f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com').rstrip('/')}/"
+        f"{api.repository}/actions/runs/{run_id}?"
+        f"{urlencode({'octostate_event': event_marker(event)})}"
+    )
     status_api.post(
         f"/repos/{api.repository}/statuses/{status_sha}",
         {
             "state": state,
             "context": STATUS_CONTEXT,
             "description": status_description(state),
-            "target_url": f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{api.repository}/actions/runs/{run_id}",
+            "target_url": target_url,
         },
     )
 
