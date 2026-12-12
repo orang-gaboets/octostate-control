@@ -1,0 +1,134 @@
+package gate
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+const (
+	expectedRepository = "orang-gaboets/octostate-control"
+	apiTimeout         = 30 * time.Second
+	maxAPIResponse     = 24 << 20
+	maxStatusResponse  = 4 << 20
+)
+
+var shaPattern = regexp.MustCompile(`^(?:[0-9a-f]{40}|[0-9a-f]{64})$`)
+
+type GitHubAPI struct {
+	baseURL    string
+	repository string
+	token      string
+	client     *http.Client
+}
+
+func NewGitHubAPI(token, repository, baseURL string) (*GitHubAPI, error) {
+	if repository != expectedRepository {
+		return nil, errors.New("unexpected repository")
+	}
+	if baseURL == "" {
+		baseURL = "https://api.github.com"
+	}
+	parsed, err := url.Parse(baseURL)
+	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+		return nil, errors.New("invalid GitHub API URL")
+	}
+	return &GitHubAPI{
+		baseURL:    strings.TrimRight(baseURL, "/"),
+		repository: repository,
+		token:      token,
+		client:     &http.Client{Timeout: apiTimeout},
+	}, nil
+}
+
+func (api *GitHubAPI) Request(
+	ctx context.Context,
+	method string,
+	path string,
+	query url.Values,
+	body any,
+	responseLimit int64,
+) ([]byte, error) {
+	if api == nil || !strings.HasPrefix(path, "/") || responseLimit < 1 {
+		return nil, errors.New("invalid GitHub API request")
+	}
+	target := api.baseURL + path
+	if len(query) > 0 {
+		target += "?" + query.Encode()
+	}
+
+	var requestBody io.Reader
+	if body != nil {
+		encoded, err := json.Marshal(body)
+		if err != nil {
+			return nil, errors.New("invalid GitHub API request")
+		}
+		requestBody = bytes.NewReader(encoded)
+	}
+	request, err := http.NewRequestWithContext(ctx, method, target, requestBody)
+	if err != nil {
+		return nil, errors.New("invalid GitHub API request")
+	}
+	request.Header.Set("Accept", "application/vnd.github+json")
+	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
+	if body != nil {
+		request.Header.Set("Content-Type", "application/json")
+	}
+	if api.token != "" {
+		request.Header.Set("Authorization", "Bearer "+api.token)
+	}
+
+	response, err := api.client.Do(request)
+	if err != nil {
+		return nil, errors.New("GitHub API request failed")
+	}
+	defer response.Body.Close()
+	if response.StatusCode < http.StatusOK || response.StatusCode >= http.StatusMultipleChoices {
+		return nil, errors.New("GitHub API request failed")
+	}
+	data, err := io.ReadAll(io.LimitReader(response.Body, responseLimit+1))
+	if err != nil || int64(len(data)) > responseLimit {
+		return nil, errors.New("GitHub API response is invalid")
+	}
+	return data, nil
+}
+
+func FetchStatuses(ctx context.Context, apiURL, repository, sha string) ([]CommitStatus, error) {
+	api, err := NewGitHubAPI("", repository, apiURL)
+	if err != nil {
+		return nil, err
+	}
+	api.client.Timeout = statusRequestTimeout
+	return api.fetchStatuses(ctx, sha)
+}
+
+func (api *GitHubAPI) fetchStatuses(ctx context.Context, sha string) ([]CommitStatus, error) {
+	if !shaPattern.MatchString(sha) {
+		return nil, errors.New("invalid commit SHA")
+	}
+	query := url.Values{"per_page": {"100"}}
+	data, err := api.Request(
+		ctx,
+		http.MethodGet,
+		fmt.Sprintf("/repos/%s/commits/%s/statuses", api.repository, sha),
+		query,
+		nil,
+		maxStatusResponse,
+	)
+	if err != nil {
+		return nil, err
+	}
+	var statuses []CommitStatus
+	if err := json.Unmarshal(data, &statuses); err != nil || statuses == nil {
+		return nil, errors.New("GitHub status response is invalid")
+	}
+	return statuses, nil
+}

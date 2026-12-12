@@ -129,11 +129,13 @@ class UnprivilegedUnitWorkflowContractTests(unittest.TestCase):
         self.assertNotIn("continue-on-error:", self.source)
         self.assertNotIn("|| true", self.source)
 
-    def test_required_job_waits_for_a_completed_status_from_the_current_pr_event(self):
+    def test_go_suite_and_gate_wait_are_part_of_the_required_job(self):
+        go_tests = self.source.index("go test ./...")
         python_tests = self.source.index("python3 -B -m unittest discover -s tests")
         ruby_tests = self.source.index("ruby .github/scripts/test_bootstrap_organization.rb")
-        freshness_check = self.source.index("python3 -B scripts/wait_for_gate_status.py")
+        freshness_check = self.source.index('"$RUNNER_TEMP/control-gate" wait-for-gate-status')
 
+        self.assertLess(go_tests, freshness_check)
         self.assertGreater(freshness_check, python_tests)
         self.assertGreater(freshness_check, ruby_tests)
 
@@ -169,6 +171,11 @@ class UnprivilegedUnitWorkflowContractTests(unittest.TestCase):
             self.source,
         )
         self.assertIn("ruby-version: 3.4.13", self.source)
+        self.assertIn(
+            "uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5",
+            self.source,
+        )
+        self.assertIn("go-version: 1.27.5", self.source)
 
 
 if __name__ == "__main__":
