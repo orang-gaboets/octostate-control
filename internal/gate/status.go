@@ -27,6 +27,7 @@ type CommitStatus struct {
 }
 
 type EventRef struct {
+	Ref string `json:"ref"`
 	SHA string `json:"sha"`
 }
 
@@ -39,7 +40,12 @@ type PullRequestEventData struct {
 
 type PullRequestEvent struct {
 	Action      string               `json:"action"`
+	Repository  EventRepository      `json:"repository"`
 	PullRequest PullRequestEventData `json:"pull_request"`
+}
+
+type EventRepository struct {
+	FullName string `json:"full_name"`
 }
 
 func eventMarker(event PullRequestEvent) (string, error) {

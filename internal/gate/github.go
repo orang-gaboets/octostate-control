@@ -101,6 +101,17 @@ func (api *GitHubAPI) Request(
 	return data, nil
 }
 
+func (api *GitHubAPI) getJSON(ctx context.Context, path string, query url.Values, response any) error {
+	data, err := api.Request(ctx, http.MethodGet, path, query, nil, maxAPIResponse)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(data, response); err != nil {
+		return errors.New("GitHub API response is invalid")
+	}
+	return nil
+}
+
 func FetchStatuses(ctx context.Context, apiURL, repository, sha string) ([]CommitStatus, error) {
 	api, err := NewGitHubAPI("", repository, apiURL)
 	if err != nil {
