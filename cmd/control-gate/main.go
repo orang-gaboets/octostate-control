@@ -8,8 +8,8 @@ import (
 )
 
 func main() {
-	if err := gate.Run(os.Args[1:]); err != nil {
-		fmt.Fprintln(os.Stderr, "::error::The trusted gate status could not be verified.")
+	if err := gate.Run(os.Args[1:], os.Getenv); err != nil {
+		fmt.Fprintln(os.Stderr, "::error::Trusted gate operation failed.")
 		os.Exit(1)
 	}
 }

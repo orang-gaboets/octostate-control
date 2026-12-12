@@ -2,6 +2,7 @@ package gate
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -256,6 +257,35 @@ func TestGitHubCurrentCandidateRejectsMalformedTreeResponse(t *testing.T) {
 	}
 	if calls != 4 {
 		t.Fatalf("CurrentCandidate() made %d requests, want to stop at malformed base tree after 4 requests", calls)
+	}
+}
+
+func TestGitHubConfigBytesDecodesOnlyBoundedBase64Blobs(t *testing.T) {
+	content := []byte("organization: orang-gaboets\n")
+	response := jsonString(t, GitBlob{Encoding: "base64", Content: base64.StdEncoding.EncodeToString(content)})
+	api := testGitHubAPI(t, response, func(request *http.Request) {
+		if request.URL.Path != "/repos/"+expectedRepository+"/git/blobs/"+testNewBlobSHA {
+			t.Errorf("config blob request path = %q", request.URL.Path)
+		}
+	})
+	got, err := api.ConfigBytes(context.Background(), testNewBlobSHA)
+	if err != nil {
+		t.Fatalf("ConfigBytes() error = %v", err)
+	}
+	if string(got) != string(content) {
+		t.Fatalf("ConfigBytes() = %q, want %q", got, content)
+	}
+
+	for name, malformed := range map[string]string{
+		"unsupported encoding": `{"encoding":"utf-8","content":"organization"}`,
+		"invalid base64":       `{"encoding":"base64","content":"%%"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			api := testGitHubAPI(t, malformed, nil)
+			if _, err := api.ConfigBytes(context.Background(), testNewBlobSHA); err == nil {
+				t.Fatal("ConfigBytes() accepted unsupported or malformed content")
+			}
+		})
 	}
 }
 

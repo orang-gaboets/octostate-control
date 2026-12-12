@@ -32,10 +32,11 @@ type EventRef struct {
 }
 
 type PullRequestEventData struct {
-	Number    int      `json:"number"`
-	UpdatedAt string   `json:"updated_at"`
-	Base      EventRef `json:"base"`
-	Head      EventRef `json:"head"`
+	Number         int      `json:"number"`
+	UpdatedAt      string   `json:"updated_at"`
+	Base           EventRef `json:"base"`
+	Head           EventRef `json:"head"`
+	MergeCommitSHA string   `json:"merge_commit_sha"`
 }
 
 type PullRequestEvent struct {

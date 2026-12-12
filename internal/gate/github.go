@@ -3,6 +3,7 @@ package gate
 import (
 	"bytes"
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,6 +111,33 @@ func (api *GitHubAPI) getJSON(ctx context.Context, path string, query url.Values
 		return errors.New("GitHub API response is invalid")
 	}
 	return nil
+}
+
+type GitBlob struct {
+	Encoding string `json:"encoding"`
+	Content  string `json:"content"`
+}
+
+func (api *GitHubAPI) ConfigBytes(ctx context.Context, blobSHA string) ([]byte, error) {
+	if !shaPattern.MatchString(blobSHA) {
+		return nil, errors.New("invalid configuration blob SHA")
+	}
+	var blob GitBlob
+	if err := api.getJSON(ctx, fmt.Sprintf("/repos/%s/git/blobs/%s", api.repository, blobSHA), nil, &blob); err != nil {
+		return nil, err
+	}
+	if blob.Encoding != "base64" {
+		return nil, errors.New("configuration blob encoding is unsupported")
+	}
+	encoded := strings.Join(strings.Fields(blob.Content), "")
+	if len(encoded) > ((maxConfigBytes+2)/3)*4 {
+		return nil, errors.New("configuration exceeds the supported size")
+	}
+	content, err := base64.StdEncoding.Strict().DecodeString(encoded)
+	if err != nil || len(content) > maxConfigBytes {
+		return nil, errors.New("configuration blob is malformed")
+	}
+	return content, nil
 }
 
 func FetchStatuses(ctx context.Context, apiURL, repository, sha string) ([]CommitStatus, error) {

@@ -11,19 +11,24 @@ import (
 )
 
 func TestFetchStatusesDecodesGitHubTopLevelArray(t *testing.T) {
+	event := testPREvent()
+	marker, err := eventMarker(event)
+	if err != nil {
+		t.Fatal(err)
+	}
 	response := fmt.Sprintf(`[
   {
     "url": "https://api.github.com/repos/orang-gaboets/octostate-control/statuses/%s",
     "id": 123,
     "state": "success",
     "description": "passed",
-    "target_url": "https://github.com/orang-gaboets/octostate-control/actions/runs/123?octostate_event=marker",
+    "target_url": "https://github.com/orang-gaboets/octostate-control/actions/runs/123?octostate_event=%s",
     "context": "Octostate / configuration gate",
     "created_at": "2026-12-12T08:50:28Z",
     "updated_at": "2026-12-12T08:50:28Z",
     "creator": {"login": "gate-app", "id": 123, "type": "Bot"}
   }
-]`, testSHA)
+]`, testSHA, marker)
 	api := testGitHubAPI(t, response, func(r *http.Request) {
 		if r.URL.String() != "https://api.github.com/repos/orang-gaboets/octostate-control/commits/"+testSHA+"/statuses?per_page=100" {
 			t.Errorf("unexpected request URL: %s", r.URL.String())
@@ -42,6 +47,12 @@ func TestFetchStatusesDecodesGitHubTopLevelArray(t *testing.T) {
 	}
 	if len(statuses) != 1 || statuses[0].State != "success" || statuses[0].Context != "Octostate / configuration gate" {
 		t.Fatalf("FetchStatuses() = %#v, want one successful gate status", statuses)
+	}
+	state, err := WaitForFreshStatus(context.Background(), event, func(context.Context) ([]CommitStatus, error) {
+		return statuses, nil
+	}, time.Second, time.Millisecond)
+	if err != nil || state != "success" {
+		t.Fatalf("WaitForFreshStatus() = (%q, %v), want event-matched success", state, err)
 	}
 }
 
