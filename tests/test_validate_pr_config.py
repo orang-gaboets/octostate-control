@@ -33,6 +33,8 @@ REPOSITORY = "orang-gaboets/octostate-control"
 BASE = "a" * 64
 HEAD = "b" * 64
 MERGE = "c" * 64
+BASE_TREE = "f" * 64
+MERGE_TREE = "1" * 64
 OLD_BLOB = "d" * 64
 NEW_BLOB = "e" * 64
 
@@ -168,6 +170,82 @@ class ResolveCandidateTests(unittest.TestCase):
     def test_wrong_repository_fails_closed(self):
         with self.assertRaises(ValueError):
             self.resolve(repository="another-org/control")
+
+
+class GitHubAPICandidateResolutionTests(unittest.TestCase):
+    def test_current_candidate_uses_tree_shas_from_commit_objects(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            event_path = Path(temporary_dir) / "event.json"
+            event_path.write_text(json.dumps(event()), encoding="utf-8")
+            api = GitHubAPI("token", REPOSITORY)
+            responses = [
+                pull_request(),
+                {"sha": BASE, "tree": {"sha": BASE_TREE}},
+                {
+                    "sha": MERGE,
+                    "tree": {"sha": MERGE_TREE},
+                    "parents": [{"sha": BASE}, {"sha": HEAD}],
+                },
+                tree(OLD_BLOB),
+                tree(NEW_BLOB),
+            ]
+            with patch.object(api, "get", side_effect=responses) as get:
+                with patch.dict(
+                    "os.environ",
+                    {
+                        "GITHUB_EVENT_PATH": str(event_path),
+                        "GITHUB_EVENT_NAME": "pull_request_target",
+                        "GITHUB_EVENT_ACTION": "synchronize",
+                        "GITHUB_WORKFLOW_SHA": BASE,
+                    },
+                    clear=False,
+                ):
+                    candidate, _ = api.current_candidate()
+
+        self.assertEqual(candidate, Candidate(BASE, HEAD, MERGE, NEW_BLOB, True))
+        self.assertEqual(
+            [call.args[0] for call in get.call_args_list],
+            [
+                f"/repos/{REPOSITORY}/pulls/12",
+                f"/repos/{REPOSITORY}/git/commits/{BASE}",
+                f"/repos/{REPOSITORY}/git/commits/{MERGE}",
+                f"/repos/{REPOSITORY}/git/trees/{BASE_TREE}",
+                f"/repos/{REPOSITORY}/git/trees/{MERGE_TREE}",
+            ],
+        )
+
+    def test_current_candidate_fails_closed_when_commit_has_no_tree_sha(self):
+        with tempfile.TemporaryDirectory() as temporary_dir:
+            event_path = Path(temporary_dir) / "event.json"
+            event_path.write_text(json.dumps(event()), encoding="utf-8")
+            api = GitHubAPI("token", REPOSITORY)
+            with patch.object(
+                api,
+                "get",
+                side_effect=[
+                    pull_request(),
+                    {"sha": BASE, "tree": {}},
+                    {
+                        "sha": MERGE,
+                        "tree": {"sha": MERGE_TREE},
+                        "parents": [{"sha": BASE}, {"sha": HEAD}],
+                    },
+                ],
+            ) as get:
+                with patch.dict(
+                    "os.environ",
+                    {
+                        "GITHUB_EVENT_PATH": str(event_path),
+                        "GITHUB_EVENT_NAME": "pull_request_target",
+                        "GITHUB_EVENT_ACTION": "synchronize",
+                        "GITHUB_WORKFLOW_SHA": BASE,
+                    },
+                    clear=False,
+                ):
+                    with self.assertRaises(GateError):
+                        api.current_candidate()
+
+        self.assertEqual(get.call_count, 3)
 
 
 class ConfigBlobTests(unittest.TestCase):

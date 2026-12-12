@@ -340,9 +340,24 @@ class GitHubAPI:
         merge_sha = current_pr.get("merge_commit_sha")
         if not valid_sha(base_sha) or not valid_sha(merge_sha):
             raise GateError()
+        base_commit = self.get(f"{prefix}/git/commits/{base_sha}")
         merge_commit = self.get(f"{prefix}/git/commits/{merge_sha}")
-        base_tree = self.get(f"{prefix}/git/trees/{base_sha}", query={"recursive": "1"})
-        merge_tree = self.get(f"{prefix}/git/trees/{merge_sha}", query={"recursive": "1"})
+        if not isinstance(base_commit, dict) or not isinstance(merge_commit, dict):
+            raise GateError()
+        base_tree_info = base_commit.get("tree")
+        merge_tree_info = merge_commit.get("tree")
+        if (
+            base_commit.get("sha") != base_sha
+            or not isinstance(base_tree_info, dict)
+            or not isinstance(merge_tree_info, dict)
+        ):
+            raise GateError()
+        base_tree_sha = base_tree_info.get("sha")
+        merge_tree_sha = merge_tree_info.get("sha")
+        if not valid_sha(base_tree_sha) or not valid_sha(merge_tree_sha):
+            raise GateError()
+        base_tree = self.get(f"{prefix}/git/trees/{base_tree_sha}", query={"recursive": "1"})
+        merge_tree = self.get(f"{prefix}/git/trees/{merge_tree_sha}", query={"recursive": "1"})
         try:
             candidate = resolve_candidate(
                 event=event,
