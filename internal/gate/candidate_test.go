@@ -107,6 +107,9 @@ func TestResolveCandidateRejectsUnsupportedOrStaleInputs(t *testing.T) {
 		{"stale base SHA", func(event *PullRequestEvent, _ *PullRequestSnapshot, _ *GitCommit, _, _ *GitTree, _, _ *string) {
 			event.PullRequest.Base.SHA = strings.Repeat("9", 64)
 		}},
+		{"stale updated_at", func(event *PullRequestEvent, _ *PullRequestSnapshot, _ *GitCommit, _, _ *GitTree, _, _ *string) {
+			event.PullRequest.UpdatedAt = "2026-12-12T07:50:28Z"
+		}},
 		{"stale head SHA", func(event *PullRequestEvent, _ *PullRequestSnapshot, _ *GitCommit, _, _ *GitTree, _, _ *string) {
 			event.PullRequest.Head.SHA = strings.Repeat("9", 64)
 		}},
@@ -326,6 +329,7 @@ func testCurrentPR() PullRequestSnapshot {
 	return PullRequestSnapshot{
 		Number:         12,
 		State:          "open",
+		UpdatedAt:      "2026-12-12T08:50:28Z",
 		Base:           PullRequestBranch{Ref: "main", SHA: testBaseSHA},
 		Head:           PullRequestBranch{SHA: testHeadSHA},
 		MergeCommitSHA: testMergeSHA,

@@ -28,6 +28,7 @@ type PullRequestBranch struct {
 type PullRequestSnapshot struct {
 	Number         int               `json:"number"`
 	State          string            `json:"state"`
+	UpdatedAt      string            `json:"updated_at"`
 	Base           PullRequestBranch `json:"base"`
 	Head           PullRequestBranch `json:"head"`
 	MergeCommitSHA string            `json:"merge_commit_sha"`
@@ -114,6 +115,9 @@ func ResolveCandidate(
 	}
 	if event.PullRequest.Number <= 0 || event.PullRequest.Number != currentPR.Number || currentPR.State != "open" {
 		return Candidate{}, errors.New("pull request is no longer current and open")
+	}
+	if event.PullRequest.UpdatedAt == "" || currentPR.UpdatedAt != event.PullRequest.UpdatedAt {
+		return Candidate{}, errors.New("pull request event is stale")
 	}
 	if event.PullRequest.Base.Ref != "main" || currentPR.Base.Ref != "main" {
 		return Candidate{}, errors.New("pull request does not target main")

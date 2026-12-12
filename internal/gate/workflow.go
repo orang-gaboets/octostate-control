@@ -410,7 +410,7 @@ func publishStatus(ctx context.Context, api *GitHubAPI, state string, candidate 
 		}
 		statusSHA = event.PullRequest.Head.SHA
 		if currentPR.State == "open" {
-			if currentPR.Head.SHA != statusSHA {
+			if currentPR.Head.SHA != statusSHA || currentPR.UpdatedAt != event.PullRequest.UpdatedAt {
 				return errors.New("trusted gate status could not be published")
 			}
 			if currentPR.Base.SHA == event.PullRequest.Base.SHA && shaPattern.MatchString(event.PullRequest.MergeCommitSHA) {

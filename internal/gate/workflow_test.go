@@ -294,6 +294,24 @@ func TestLoadExpectedCandidateRejectsMismatchFromResolveOutput(t *testing.T) {
 	}
 }
 
+func TestPublishFailureRejectsStaleMetadataEvent(t *testing.T) {
+	event := testCandidateEvent()
+	event.PullRequest.MergeCommitSHA = testMergeSHA
+	currentPR := testCurrentPR()
+	currentPR.UpdatedAt = "2026-12-12T09:00:00Z"
+	client, post := statusTestClient(t, currentPR, "in_progress", 1)
+	api := newStatusTestAPI(t, client)
+	getenv := mapGetenv(map[string]string{
+		"GITHUB_RUN_ID": "123", "GITHUB_RUN_ATTEMPT": "1", "OCTOSTATE_STATUS_TOKEN": "status-token",
+	})
+	if err := publishStatus(context.Background(), api, "failure", nil, event, getenv); err == nil {
+		t.Fatal("publishStatus() accepted a stale metadata event for the current merge commit")
+	}
+	if post.path != "" {
+		t.Fatalf("publishStatus() posted status for stale metadata event: %#v", post)
+	}
+}
+
 type capturedStatus struct {
 	path          string
 	authorization string
