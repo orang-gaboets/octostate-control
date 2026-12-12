@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"encoding/json"
@@ -286,6 +287,29 @@ func TestGitHubConfigBytesDecodesOnlyBoundedBase64Blobs(t *testing.T) {
 				t.Fatal("ConfigBytes() accepted unsupported or malformed content")
 			}
 		})
+	}
+}
+
+func TestDecodeConfigBlobEnforcesTheExactOctostateSizeLimit(t *testing.T) {
+	content := bytes.Repeat([]byte("x"), maxConfigBytes)
+	decoded, err := decodeConfigBlob(GitBlob{Encoding: "base64", Content: base64.StdEncoding.EncodeToString(content)})
+	if err != nil {
+		t.Fatalf("decodeConfigBlob() rejected a %d-byte config: %v", maxConfigBytes, err)
+	}
+	if len(decoded) != maxConfigBytes {
+		t.Fatalf("decoded config size = %d, want %d", len(decoded), maxConfigBytes)
+	}
+	overLimit := append(content, 'x')
+	if _, err := decodeConfigBlob(GitBlob{Encoding: "base64", Content: base64.StdEncoding.EncodeToString(overLimit)}); err == nil {
+		t.Fatalf("decodeConfigBlob() accepted config larger than %d bytes", maxConfigBytes)
+	}
+}
+
+func TestConfigTreeAllowsTheExactOctostateSizeLimit(t *testing.T) {
+	size := int64(maxConfigBytes)
+	tree := testEntryTree(testTreeEntry(testNewBlobSHA, "100644", "blob", &size))
+	if _, err := configBlobSHA(tree); err != nil {
+		t.Fatalf("configBlobSHA() rejected a config at the %d-byte limit: %v", maxConfigBytes, err)
 	}
 }
 

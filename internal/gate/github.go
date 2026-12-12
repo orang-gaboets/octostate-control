@@ -126,6 +126,10 @@ func (api *GitHubAPI) ConfigBytes(ctx context.Context, blobSHA string) ([]byte, 
 	if err := api.getJSON(ctx, fmt.Sprintf("/repos/%s/git/blobs/%s", api.repository, blobSHA), nil, &blob); err != nil {
 		return nil, err
 	}
+	return decodeConfigBlob(blob)
+}
+
+func decodeConfigBlob(blob GitBlob) ([]byte, error) {
 	if blob.Encoding != "base64" {
 		return nil, errors.New("configuration blob encoding is unsupported")
 	}

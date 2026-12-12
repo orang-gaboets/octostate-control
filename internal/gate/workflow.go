@@ -20,12 +20,12 @@ import (
 
 const cliTimeout = 180 * time.Second
 
-type CandidateSource interface {
+type candidateSource interface {
 	CurrentCandidate(context.Context, PullRequestEvent, string) (Candidate, error)
 	ConfigBytes(context.Context, string) ([]byte, error)
 }
 
-type CommandRunner interface {
+type commandRunner interface {
 	LookPath(string) (string, error)
 	Run(context.Context, string, []string, []string) ([]byte, []byte, error)
 }
@@ -50,7 +50,7 @@ func (execCommandRunner) Run(ctx context.Context, executable string, args []stri
 
 type runDependencies struct {
 	client *http.Client
-	runner CommandRunner
+	runner commandRunner
 	now    func() time.Time
 }
 
@@ -192,13 +192,13 @@ func readWorkflowEvent(getenv func(string) string) (PullRequestEvent, error) {
 
 func runOctostate(
 	ctx context.Context,
-	api CandidateSource,
+	api candidateSource,
 	event PullRequestEvent,
 	workflowSHA string,
 	candidate Candidate,
 	mode string,
 	token string,
-	runner CommandRunner,
+	runner commandRunner,
 	getenv func(string) string,
 	baseEnvironment []string,
 ) (string, error) {
@@ -251,10 +251,6 @@ func runOctostate(
 		return preflightSummary(stdout)
 	}
 	return "", nil
-}
-
-func RunOctostate(ctx context.Context, api CandidateSource, event PullRequestEvent, workflowSHA string, candidate Candidate, mode, token string, runner CommandRunner) (string, error) {
-	return runOctostate(ctx, api, event, workflowSHA, candidate, mode, token, runner, os.Getenv, os.Environ())
 }
 
 func sanitizedCLIEnvironment(environment []string, mode, token string) []string {

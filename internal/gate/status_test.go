@@ -1,6 +1,7 @@
 package gate
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -61,6 +62,21 @@ func TestFetchStatusesRejectsWrapperObject(t *testing.T) {
 
 	if _, err := api.fetchStatuses(context.Background(), testSHA); err == nil {
 		t.Fatal("FetchStatuses() accepted an object instead of GitHub's top-level status array")
+	}
+}
+
+func TestGitHubAPIRejectsOversizedResponseBodies(t *testing.T) {
+	api := testGitHubAPI(t, "", nil)
+	api.client = &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(bytes.NewReader(make([]byte, maxAPIResponse+1))),
+			Request:    request,
+		}, nil
+	})}
+	if _, err := api.Request(context.Background(), http.MethodGet, "/test", nil, nil, maxAPIResponse); err == nil {
+		t.Fatal("GitHub API accepted a response larger than its configured maximum")
 	}
 }
 

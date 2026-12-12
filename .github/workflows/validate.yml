@@ -39,6 +39,16 @@ jobs:
           persist-credentials: false
           path: trusted
 
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.5
+          cache: false
+
+      - name: Build trusted gate helper
+        working-directory: trusted
+        run: go build -o "$RUNNER_TEMP/control-gate" ./cmd/control-gate
+
       - name: Resolve current PR and configuration blob
         id: resolve
         env:
@@ -48,7 +58,7 @@ jobs:
           GITHUB_RUN_ID: ${{ github.run_id }}
           GITHUB_RUN_ATTEMPT: ${{ github.run_attempt }}
           GH_TOKEN: ${{ github.token }}
-        run: python3 trusted/scripts/validate_pr_config.py resolve
+        run: '"$RUNNER_TEMP/control-gate" resolve'
 
   publish-pending:
     name: Mark the reviewed revision pending
@@ -69,6 +79,16 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: trusted
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.5
+          cache: false
+
+      - name: Build trusted gate helper
+        working-directory: trusted
+        run: go build -o "$RUNNER_TEMP/control-gate" ./cmd/control-gate
 
       - name: Create status-only GitHub App token
         id: status-token
@@ -94,7 +114,7 @@ jobs:
           EXPECTED_STATUS_SHA: ${{ needs.resolve.outputs.status_sha }}
           EXPECTED_CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
           EXPECTED_CONFIG_BLOB_SHA: ${{ needs.resolve.outputs.config_blob_sha }}
-        run: python3 trusted/scripts/validate_pr_config.py pending
+        run: '"$RUNNER_TEMP/control-gate" pending'
 
   validate:
     name: Validate desired-state configuration
@@ -117,6 +137,16 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: trusted
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.5
+          cache: false
+
+      - name: Build trusted gate helper
+        working-directory: trusted
+        run: go build -o "$RUNNER_TEMP/control-gate" ./cmd/control-gate
 
       - name: Download and verify pinned Octostate
         run: |
@@ -147,7 +177,7 @@ jobs:
           EXPECTED_STATUS_SHA: ${{ needs.resolve.outputs.status_sha }}
           EXPECTED_CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
           EXPECTED_CONFIG_BLOB_SHA: ${{ needs.resolve.outputs.config_blob_sha }}
-        run: python3 trusted/scripts/validate_pr_config.py validate
+        run: '"$RUNNER_TEMP/control-gate" validate'
 
   preflight:
     name: Trusted read-only organization preflight
@@ -173,6 +203,16 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: trusted
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.5
+          cache: false
+
+      - name: Build trusted gate helper
+        working-directory: trusted
+        run: go build -o "$RUNNER_TEMP/control-gate" ./cmd/control-gate
 
       - name: Create read-only organization GitHub App token
         id: preflight-token
@@ -218,7 +258,7 @@ jobs:
           EXPECTED_STATUS_SHA: ${{ needs.resolve.outputs.status_sha }}
           EXPECTED_CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
           EXPECTED_CONFIG_BLOB_SHA: ${{ needs.resolve.outputs.config_blob_sha }}
-        run: python3 trusted/scripts/validate_pr_config.py preflight
+        run: '"$RUNNER_TEMP/control-gate" preflight'
 
   publish-result:
     name: Publish final gate result
@@ -243,6 +283,16 @@ jobs:
           ref: ${{ github.workflow_sha }}
           persist-credentials: false
           path: trusted
+
+      - name: Set up Go
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.27.5
+          cache: false
+
+      - name: Build trusted gate helper
+        working-directory: trusted
+        run: go build -o "$RUNNER_TEMP/control-gate" ./cmd/control-gate
 
       - name: Summarize gate result and static coverage
         env:
@@ -304,7 +354,7 @@ jobs:
           PENDING_RESULT: ${{ needs.publish-pending.result }}
           VALIDATION_RESULT: ${{ needs.validate.outputs.result }}
           PREFLIGHT_RESULT: ${{ needs.preflight.outputs.result }}
-        run: python3 trusted/scripts/validate_pr_config.py publish
+        run: '"$RUNNER_TEMP/control-gate" publish'
 
       - name: Fail the required gate check unless every required phase passed
         if: always()
