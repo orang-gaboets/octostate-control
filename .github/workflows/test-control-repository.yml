@@ -1,0 +1,61 @@
+name: Control repository tests
+
+on:
+  pull_request:
+    branches:
+      - main
+    types:
+      - opened
+      - synchronize
+      - reopened
+      - edited
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    name: Control repository unit tests
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out pull request merge revision
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+
+      - name: Run Python unit tests
+        run: python3 -B -m unittest discover -s tests
+
+      - name: Check for bootstrap code and test suite
+        id: bootstrap
+        shell: bash
+        run: |
+          set -euo pipefail
+          bootstrap_present=false
+          for path in \
+            .github/workflows/bootstrap-organization.yml \
+            .github/scripts/bootstrap_organization.rb \
+            .github/scripts/test_bootstrap_organization.rb; do
+            if [[ -e "$path" ]]; then
+              bootstrap_present=true
+              break
+            fi
+          done
+
+          if [[ "$bootstrap_present" == true && ! -f .github/scripts/test_bootstrap_organization.rb ]]; then
+            echo "::error::Bootstrap code is present but its test suite is missing."
+            exit 1
+          fi
+
+          echo "present=$bootstrap_present" >> "$GITHUB_OUTPUT"
+
+      - name: Set up Ruby
+        if: steps.bootstrap.outputs.present == 'true'
+        uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973
+        with:
+          ruby-version: 3.4.13
+
+      - name: Run bootstrap unit tests
+        if: steps.bootstrap.outputs.present == 'true'
+        run: ruby .github/scripts/test_bootstrap_organization.rb

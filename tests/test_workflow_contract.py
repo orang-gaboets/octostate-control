@@ -4,6 +4,7 @@ from pathlib import Path
 
 
 WORKFLOW = Path(__file__).parents[1] / ".github/workflows/validate.yml"
+TEST_WORKFLOW = Path(__file__).parents[1] / ".github/workflows/test-control-repository.yml"
 HELPER = Path(__file__).parents[1] / "scripts/validate_pr_config.py"
 
 
@@ -94,6 +95,72 @@ class WorkflowContractTests(unittest.TestCase):
         result = self.job("publish-result")
 
         self.assertIn("PENDING_RESULT: ${{ needs.publish-pending.result }}", result)
+
+
+class UnprivilegedUnitWorkflowContractTests(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(TEST_WORKFLOW.is_file(), "missing unprivileged pull_request test workflow")
+        self.source = TEST_WORKFLOW.read_text(encoding="utf-8")
+
+    def test_workflow_and_job_have_stable_required_check_names(self):
+        self.assertIn("name: Control repository tests", self.source)
+        self.assertIn("unit-tests:", self.source)
+        self.assertIn("name: Control repository unit tests", self.source)
+
+    def test_pull_request_runs_for_main_pr_lifecycle_without_path_filters(self):
+        trigger = self.source.split("jobs:", maxsplit=1)[0]
+
+        self.assertIn("pull_request:", trigger)
+        self.assertIn("branches:\n      - main", trigger)
+        for action in ("opened", "synchronize", "reopened", "edited"):
+            self.assertIn(f"      - {action}", trigger)
+        self.assertNotIn("paths:", trigger)
+
+    def test_test_workflow_has_only_read_permissions_and_no_credentials(self):
+        self.assertIn("permissions:\n  contents: read", self.source)
+        self.assertIn("persist-credentials: false", self.source)
+        self.assertNotIn("environment:", self.source)
+        self.assertNotIn("secrets.", self.source)
+        self.assertNotIn("OCTOSTATE_", self.source)
+        self.assertNotIn("pull_request_target:", self.source)
+
+    def test_python_suite_runs_and_failures_are_not_suppressed(self):
+        self.assertIn("python3 -B -m unittest discover -s tests", self.source)
+        self.assertNotIn("continue-on-error:", self.source)
+        self.assertNotIn("|| true", self.source)
+
+    def test_bootstrap_suite_is_required_when_bootstrap_code_is_present(self):
+        for path in (
+            ".github/workflows/bootstrap-organization.yml",
+            ".github/scripts/bootstrap_organization.rb",
+            ".github/scripts/test_bootstrap_organization.rb",
+        ):
+            self.assertIn(path, self.source)
+        self.assertIn(".github/scripts/test_bootstrap_organization.rb", self.source)
+        self.assertIn('if [[ -e "$path" ]]; then', self.source)
+        self.assertIn("bootstrap_present=true", self.source)
+        self.assertIn(
+            'if [[ "$bootstrap_present" == true && ! -f .github/scripts/test_bootstrap_organization.rb ]]; then',
+            self.source,
+        )
+        self.assertIn("exit 1", self.source)
+        self.assertIn('echo "present=$bootstrap_present" >> "$GITHUB_OUTPUT"', self.source)
+        self.assertEqual(
+            self.source.count("if: steps.bootstrap.outputs.present == 'true'"),
+            2,
+        )
+        self.assertIn("ruby .github/scripts/test_bootstrap_organization.rb", self.source)
+
+    def test_actions_are_pinned_and_ruby_matches_bootstrap_suite(self):
+        self.assertIn(
+            "uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803",
+            self.source,
+        )
+        self.assertIn(
+            "uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973",
+            self.source,
+        )
+        self.assertIn("ruby-version: 3.4.13", self.source)
 
 
 if __name__ == "__main__":
