@@ -63,7 +63,7 @@ Before enabling bootstrap, reuse the existing `octostate-control-maintainers` te
 
 Keep the repository variable `BOOTSTRAP_ENABLED` unset or set to a value other than lowercase `true` until every prerequisite below is complete. The workflow can run only through `workflow_dispatch` selected on `main`; it rejects any enable-switch value other than the exact string `true`.
 
-1. Configure the `bootstrap` GitHub Environment so only `main` can use it.
+1. Configure the `bootstrap` GitHub Environment so only `main` can use it. Require review by the existing `octostate-control-maintainers` team, enable **Prevent self-review**, and disable administrator bypass. Verify these protections before enabling bootstrap.
 2. Create a read-only discovery GitHub App with only `Members: read` and `Metadata: read`, install it for `orang-gaboets`, and set the `bootstrap` environment variable `BOOTSTRAP_READ_APP_ID` and secret `BOOTSTRAP_READ_APP_PRIVATE_KEY`.
 3. Create a separate writer GitHub App with only `Contents: write` and `Pull requests: write`. Install it only on `octostate-control`, then set the `bootstrap` environment variable `BOOTSTRAP_WRITER_APP_ID` and secret `BOOTSTRAP_WRITER_APP_PRIVATE_KEY`. The workflow also restricts the installation token to this repository.
 4. Verify `main` requires code-owner approval, retains the required maintainer approval and empty bypass list, and requires the successful Issue #2 validation and preflight checks. This workflow does not change branch rules. Keep bootstrap disabled while Issue #2 is incomplete.
