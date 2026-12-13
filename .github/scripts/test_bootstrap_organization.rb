@@ -681,10 +681,16 @@ class BootstrapOrganizationTest < Minitest::Test
   def test_prepare_captures_cli_output_only_in_runner_temp_with_restricted_files
     Dir.mktmpdir("bootstrap-test-") do |tmpdir|
       fixture_path = File.join(tmpdir, "fixture.yaml")
+      child_env_capture_path = File.join(tmpdir, "child-env.txt")
       binary = File.join(tmpdir, "octostate")
       File.binwrite(fixture_path, YAML_BYTES)
       File.write(binary, <<~RUBY)
         #!/usr/bin/env ruby
+        File.open(ENV.fetch("TEST_CHILD_ENV_CAPTURE_PATH"), "a") do |capture|
+          operation = ARGV[1]
+          digest = ENV.key?("BOOTSTRAP_APPROVED_SHA256") ? "present" : "absent"
+          capture.puts("\#{operation}=\#{digest}")
+        end
         if ARGV[1] == "sync-from-live"
           STDOUT.binmode
           STDOUT.write(File.binread(ENV.fetch("TEST_FIXTURE_PATH")))
@@ -697,8 +703,12 @@ class BootstrapOrganizationTest < Minitest::Test
       File.chmod(0700, binary)
       old_runner_temp = ENV["RUNNER_TEMP"]
       old_fixture_path = ENV["TEST_FIXTURE_PATH"]
+      old_child_env_capture_path = ENV["TEST_CHILD_ENV_CAPTURE_PATH"]
+      old_approved_digest = ENV["BOOTSTRAP_APPROVED_SHA256"]
       ENV["RUNNER_TEMP"] = tmpdir
       ENV["TEST_FIXTURE_PATH"] = fixture_path
+      ENV["TEST_CHILD_ENV_CAPTURE_PATH"] = child_env_capture_path
+      ENV["BOOTSTRAP_APPROVED_SHA256"] = "test-only-sentinel"
       out, err = capture_io do
         @prepared_config = BO.prepare!(binary, File.join(tmpdir, "octostate-bootstrap"), "read-only-token", DIGEST)
       end
@@ -710,9 +720,12 @@ class BootstrapOrganizationTest < Minitest::Test
       assert_equal 0600, File.stat(File.join(tmpdir, "octostate-bootstrap", "generation.stderr")).mode & 0777
       assert_equal "sensitive organization diagnostic\n", File.read(File.join(tmpdir, "octostate-bootstrap", "generation.stderr"))
       assert_includes File.read(File.join(tmpdir, "octostate-bootstrap", "validation.stdout")), "private output"
+      assert_equal ["sync-from-live=absent", "validate=absent"], File.readlines(child_env_capture_path, chomp: true)
     ensure
       old_runner_temp ? ENV["RUNNER_TEMP"] = old_runner_temp : ENV.delete("RUNNER_TEMP")
       old_fixture_path ? ENV["TEST_FIXTURE_PATH"] = old_fixture_path : ENV.delete("TEST_FIXTURE_PATH")
+      old_child_env_capture_path ? ENV["TEST_CHILD_ENV_CAPTURE_PATH"] = old_child_env_capture_path : ENV.delete("TEST_CHILD_ENV_CAPTURE_PATH")
+      old_approved_digest ? ENV["BOOTSTRAP_APPROVED_SHA256"] = old_approved_digest : ENV.delete("BOOTSTRAP_APPROVED_SHA256")
     end
   end
 

@@ -225,7 +225,7 @@ module BootstrapOrganization
     Dir.mkdir(config_dir, 0700)
 
     generated, generation_error, generation_status = Open3.capture3(
-      { "OCTOSTATE_GITHUB_TOKEN" => token }, binary, "config", "sync-from-live",
+      { "OCTOSTATE_GITHUB_TOKEN" => token, "BOOTSTRAP_APPROVED_SHA256" => nil }, binary, "config", "sync-from-live",
       "--mode", "bootstrap", "--org", ORG, "--config-dir", config_dir, :binmode => true
     )
     write_private(File.join(private_dir, "generation.stderr"), generation_error)
@@ -239,7 +239,7 @@ module BootstrapOrganization
     write_private(config_path, generated)
 
     validation, validation_error, validation_status = Open3.capture3(
-      { "OCTOSTATE_GITHUB_TOKEN" => nil }, binary, "config", "validate",
+      { "OCTOSTATE_GITHUB_TOKEN" => nil, "BOOTSTRAP_APPROVED_SHA256" => nil }, binary, "config", "validate",
       "--config-dir", config_dir, :binmode => true
     )
     write_private(File.join(private_dir, "validation.stdout"), validation)
