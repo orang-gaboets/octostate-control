@@ -38,16 +38,35 @@ func NewGitHubAPI(token, repository, baseURL string) (*GitHubAPI, error) {
 	if baseURL == "" {
 		baseURL = "https://api.github.com"
 	}
-	parsed, err := url.Parse(baseURL)
-	if err != nil || parsed.Scheme == "" || parsed.Host == "" {
+	if _, err := parseHTTPSAPIBaseURL(baseURL); err != nil {
 		return nil, errors.New("invalid GitHub API URL")
 	}
 	return &GitHubAPI{
 		baseURL:    strings.TrimRight(baseURL, "/"),
 		repository: repository,
 		token:      token,
-		client:     &http.Client{Timeout: apiTimeout},
+		client:     noRedirectGitHubClient(&http.Client{Timeout: apiTimeout}),
 	}, nil
+}
+
+func parseHTTPSAPIBaseURL(value string) (*url.URL, error) {
+	parsed, err := url.Parse(value)
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" || parsed.User != nil || parsed.RawQuery != "" || parsed.Fragment != "" {
+		return nil, errors.New("invalid GitHub API URL")
+	}
+	return parsed, nil
+}
+
+// noRedirectGitHubClient prevents credentials from being forwarded to redirect targets.
+func noRedirectGitHubClient(client *http.Client) *http.Client {
+	if client == nil {
+		return nil
+	}
+	secureClient := *client
+	secureClient.CheckRedirect = func(_ *http.Request, _ []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &secureClient
 }
 
 func (api *GitHubAPI) Request(

@@ -137,6 +137,66 @@ func TestVerifyPreflightInstallationRequiresActiveOrganizationAllRepoScope(t *te
 	}
 }
 
+func TestVerifyPreflightInstallationRejectsHTTPBeforeSendingJWT(t *testing.T) {
+	getenv, client := testPreflightInstallationAtURL(t, "", "http://api.github.com")
+	var requests int
+	client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+		requests++
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     make(http.Header),
+			Body:       io.NopCloser(strings.NewReader("")),
+			Request:    request,
+		}, nil
+	})
+
+	if err := verifyPreflightInstallation(context.Background(), getenv, client, time.Unix(1_700_000_000, 0)); err == nil {
+		t.Fatal("verifyPreflightInstallation() accepted an HTTP API URL")
+	}
+	if requests != 0 {
+		t.Fatalf("made %d API requests over HTTP, want no request", requests)
+	}
+}
+
+func TestVerifyPreflightInstallationRejectsRedirectsWithoutForwardingJWT(t *testing.T) {
+	for name, location := range map[string]string{
+		"HTTP downgrade":         "http://api.github.com/app/installations/12345",
+		"foreign HTTPS endpoint": "https://attacker.example/app/installations/12345",
+	} {
+		t.Run(name, func(t *testing.T) {
+			getenv, client := testPreflightInstallation(t, `{"account":{"login":"orang-gaboets"},"target_type":"Organization","repository_selection":"all","suspended_at":null}`)
+			var requests int
+			var httpAuthorization string
+			client.Transport = roundTripFunc(func(request *http.Request) (*http.Response, error) {
+				requests++
+				if request.URL.Scheme == "http" {
+					httpAuthorization = request.Header.Get("Authorization")
+				}
+				response := &http.Response{Header: make(http.Header), Request: request}
+				if requests == 1 {
+					response.StatusCode = http.StatusFound
+					response.Header.Set("Location", location)
+					response.Body = io.NopCloser(strings.NewReader(""))
+					return response, nil
+				}
+				response.StatusCode = http.StatusOK
+				response.Body = io.NopCloser(strings.NewReader(`{"account":{"login":"orang-gaboets"},"target_type":"Organization","repository_selection":"all","suspended_at":null}`))
+				return response, nil
+			})
+
+			if err := verifyPreflightInstallation(context.Background(), getenv, client, time.Unix(1_700_000_000, 0)); err == nil {
+				t.Fatal("verifyPreflightInstallation() accepted a redirect")
+			}
+			if requests != 1 {
+				t.Fatalf("made %d requests, want only the initial HTTPS request", requests)
+			}
+			if httpAuthorization != "" {
+				t.Fatalf("sent authorization header over HTTP: %q", httpAuthorization)
+			}
+		})
+	}
+}
+
 func TestVerifyPreflightInstallationRejectsNarrowOrUntrustedInstallations(t *testing.T) {
 	for name, response := range map[string]string{
 		"selected repositories": `{"account":{"login":"orang-gaboets"},"target_type":"Organization","repository_selection":"selected","suspended_at":null}`,
@@ -170,6 +230,10 @@ func TestVerifyPreflightInstallationSanitizesAPIFailures(t *testing.T) {
 }
 
 func testPreflightInstallation(t *testing.T, response string) (func(string) string, *http.Client) {
+	return testPreflightInstallationAtURL(t, response, "https://api.github.com")
+}
+
+func testPreflightInstallationAtURL(t *testing.T, response, apiURL string) (func(string) string, *http.Client) {
 	t.Helper()
 	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
@@ -184,7 +248,7 @@ func testPreflightInstallation(t *testing.T, response string) (func(string) stri
 		"OCTOSTATE_PREFLIGHT_APP_CLIENT_ID":   "app-client-id",
 		"OCTOSTATE_PREFLIGHT_APP_PRIVATE_KEY": privateKey,
 		"OCTOSTATE_PREFLIGHT_INSTALLATION_ID": "12345",
-		"GITHUB_API_URL":                      "https://api.github.com",
+		"GITHUB_API_URL":                      apiURL,
 	})
 	return getenv, httpClientWithResponse(t, response, nil)
 }

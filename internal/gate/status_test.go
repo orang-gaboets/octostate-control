@@ -80,6 +80,12 @@ func TestGitHubAPIRejectsOversizedResponseBodies(t *testing.T) {
 	}
 }
 
+func TestNewGitHubAPIRejectsHTTPBaseURL(t *testing.T) {
+	if _, err := NewGitHubAPI("app-token", expectedRepository, "http://api.github.com"); err == nil {
+		t.Fatal("NewGitHubAPI() accepted an HTTP URL for authenticated API requests")
+	}
+}
+
 func testGitHubAPI(t *testing.T, response string, inspect func(*http.Request)) *GitHubAPI {
 	t.Helper()
 	api, err := NewGitHubAPI("", "orang-gaboets/octostate-control", "https://api.github.com")

@@ -77,7 +77,7 @@ func runWithDependencies(args []string, getenv func(string) string, dependencies
 	if err != nil {
 		return errors.New("trusted gate operation failed")
 	}
-	api.client = dependencies.client
+	api.client = noRedirectGitHubClient(dependencies.client)
 	ctx := context.Background()
 	if command == "resolve" {
 		event, err := readWorkflowEvent(getenv)

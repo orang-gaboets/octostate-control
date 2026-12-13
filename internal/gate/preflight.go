@@ -6,7 +6,6 @@ import (
 	"errors"
 	"io"
 	"net/http"
-	"net/url"
 	"strings"
 	"time"
 )
@@ -21,26 +20,26 @@ func verifyPreflightInstallation(ctx context.Context, getenv func(string) string
 	if clientID == "" || !positiveDigits(installationID) {
 		return errors.New("preflight installation validation failed")
 	}
-	token, err := CreateAppJWT(clientID, privateKey, now)
-	if err != nil {
-		return errors.New("preflight installation validation failed")
-	}
 	apiURL := strings.TrimRight(getenv("GITHUB_API_URL"), "/")
 	if apiURL == "" {
 		apiURL = "https://api.github.com"
 	}
-	base, err := url.Parse(apiURL)
-	if err != nil || (base.Scheme != "https" && base.Scheme != "http") || base.Host == "" {
+	base, err := parseHTTPSAPIBaseURL(apiURL)
+	if err != nil {
 		return errors.New("preflight installation validation failed")
 	}
-	request, err := http.NewRequestWithContext(ctx, http.MethodGet, apiURL+"/app/installations/"+installationID, nil)
+	token, err := CreateAppJWT(clientID, privateKey, now)
+	if err != nil {
+		return errors.New("preflight installation validation failed")
+	}
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, strings.TrimRight(base.String(), "/")+"/app/installations/"+installationID, nil)
 	if err != nil {
 		return errors.New("preflight installation validation failed")
 	}
 	request.Header.Set("Accept", "application/vnd.github+json")
 	request.Header.Set("Authorization", "Bearer "+token)
 	request.Header.Set("X-GitHub-Api-Version", "2022-11-28")
-	response, err := client.Do(request)
+	response, err := noRedirectGitHubClient(client).Do(request)
 	if err != nil {
 		return errors.New("preflight installation validation failed")
 	}
