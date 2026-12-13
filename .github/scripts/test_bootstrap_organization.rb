@@ -309,7 +309,8 @@ class BootstrapOrganizationTest < Minitest::Test
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1", body: [{
       "number" => 13,
       "state" => "closed",
-      "head" => { "ref" => "unrelated/docs-update" }
+      "merged_at" => "2026-12-12T00:00:00Z",
+      "head" => { "ref" => "unrelated/docs-update", "repo" => { "full_name" => "contributor/octostate-control" } }
     }])
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/13/files?per_page=100&page=1",
              body: [{ "filename" => "README.md", "previous_filename" => FILE, "status" => "renamed" }])
@@ -317,11 +318,29 @@ class BootstrapOrganizationTest < Minitest::Test
     assert_raises(BO::Error) { BO.preflight!(api, DIGEST) }
   end
 
+  def test_preflight_ignores_unmerged_fork_pulls_before_reading_files
+    api = FakeAPI.new
+    seed_empty_preflight(api)
+    pulls = [
+      { "number" => 13, "state" => "open",
+        "head" => { "ref" => BRANCH, "repo" => { "full_name" => "contributor/octostate-control" } } },
+      { "number" => 14, "state" => "closed",
+        "head" => { "ref" => "contributor/baseline-change", "repo" => { "full_name" => "another-user/octostate-control" } } }
+    ]
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1", body: pulls)
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/13/files?per_page=100&page=1",
+             body: [{ "filename" => FILE, "status" => "added" }])
+    api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/14/files?per_page=100&page=1",
+             body: [{ "filename" => FILE, "status" => "added" }])
+
+    assert_equal "generate", BO.preflight!(api, DIGEST)["state"]
+    refute api.calls.any? { |_method, path, _| path.include?("/pulls/13/files") || path.include?("/pulls/14/files") }
+  end
+
   def test_preflight_rejects_stale_closed_wrong_branch_extra_file_and_digest_mismatch
     variants = [
       { "state" => "closed", "head_ref" => BRANCH, "files" => [FILE] },
       { "state" => "open", "head_ref" => "other/bootstrap", "files" => [FILE] },
-      { "state" => "open", "head_ref" => BRANCH, "head_repo" => "untrusted-fork/octostate-control", "files" => [FILE] },
       { "state" => "open", "head_ref" => BRANCH, "files" => [FILE, "README.md"] },
       { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "file_status" => "renamed" },
       { "state" => "open", "head_ref" => BRANCH, "files" => [FILE], "digest" => "0" * 64 },
@@ -392,7 +411,10 @@ class BootstrapOrganizationTest < Minitest::Test
   def test_preflight_paginates_pull_history
     api = FakeAPI.new
     seed_empty_preflight(api)
-    first_page = (1..100).map { |number| { "number" => number, "state" => "closed", "head" => { "ref" => "unrelated-#{number}" } } }
+    first_page = (1..100).map do |number|
+      { "number" => number, "state" => "closed",
+        "head" => { "ref" => "unrelated-#{number}", "repo" => { "full_name" => "orang-gaboets/octostate-control" } } }
+    end
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1", body: first_page)
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=2", body: [])
     first_page.each do |pull|
@@ -407,7 +429,8 @@ class BootstrapOrganizationTest < Minitest::Test
     api = FakeAPI.new
     seed_empty_preflight(api)
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1",
-             body: [{ "number" => 12, "head" => { "ref" => "unrelated/history" } }])
+             body: [{ "number" => 12,
+                      "head" => { "ref" => "unrelated/history", "repo" => { "full_name" => "orang-gaboets/octostate-control" } } }])
     page_files = (1..100).map { |number| { "filename" => "docs/#{number}.md", "status" => "added" } }
     1.upto(30) do |page|
       api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/12/files?per_page=100&page=#{page}",
@@ -427,7 +450,7 @@ class BootstrapOrganizationTest < Minitest::Test
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls?state=all&per_page=100&page=1", body: [{
       "number" => 12,
       "state" => "open",
-      "head" => { "ref" => "unrelated/docs-update" }
+      "head" => { "ref" => "unrelated/docs-update", "repo" => { "full_name" => "orang-gaboets/octostate-control" } }
     }])
     first_files = (1..100).map { |number| { "filename" => "notes/#{number}.txt", "status" => "added" } }
     api.stub("GET", "/repos/orang-gaboets/octostate-control/pulls/12/files?per_page=100&page=1", body: first_files)

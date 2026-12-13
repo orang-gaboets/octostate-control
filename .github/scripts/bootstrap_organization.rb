@@ -278,6 +278,13 @@ module BootstrapOrganization
 
     relevant_pulls = []
     list_all_pulls(api).each do |pull|
+      unless pull.is_a?(Hash)
+        raise Error, "Pull request history could not be verified; bootstrap stopped."
+      end
+
+      same_repository = pull.dig("head", "repo", "full_name") == "#{ORG}/#{REPOSITORY}"
+      next unless same_repository || !pull["merged_at"].nil?
+
       number = pull["number"]
       unless number.is_a?(Integer) && number.positive?
         raise Error, "Pull request history could not be verified; bootstrap stopped."
@@ -288,7 +295,7 @@ module BootstrapOrganization
       touches_baseline = files.any? do |file|
         file["filename"] == CONFIG_PATH || file["previous_filename"] == CONFIG_PATH
       end
-      relevant_pulls << [pull, files] if head_ref == BRANCH || touches_baseline
+      relevant_pulls << [pull, files] if (same_repository && head_ref == BRANCH) || touches_baseline
     end
 
     if relevant_pulls.length == 1
