@@ -740,7 +740,8 @@ class BootstrapOrganizationTest < Minitest::Test
 
   def test_workflow_is_manual_main_only_and_mints_a_repo_scoped_writer_late
     workflow_path = File.expand_path("../workflows/bootstrap-organization.yml", __dir__)
-    workflow = YAML.safe_load(File.read(workflow_path))
+    workflow_source = File.read(workflow_path)
+    workflow = YAML.safe_load(workflow_source)
     triggers = workflow["on"] || workflow[true]
     job = workflow.fetch("jobs").fetch("bootstrap")
     steps = job.fetch("steps")
@@ -755,7 +756,9 @@ class BootstrapOrganizationTest < Minitest::Test
     assert_equal ["workflow_dispatch"], triggers.keys
     assert_equal "github.ref == 'refs/heads/main' && vars.BOOTSTRAP_ENABLED == 'true'", job["if"]
     assert_equal({ "contents" => "read", "pull-requests" => "read" }, job["permissions"])
-    assert_nil job["env"]
+    assert_equal({ "OCTOSTATE_VERSION" => "1.3.0",
+                   "OCTOSTATE_SHA256" => "bd3c44424194704c9302549959b882fb67a017e194a6b68e1d94e3a8af84c02d" },
+                 job.fetch("env"))
     assert_operator names.index("Authorize original and rerun actors"), :<, names.index("Audit main and bootstrap pull request history")
     assert_operator names.index("Audit main and bootstrap pull request history"), :<, names.index("Generate, privately review, and validate configuration")
     assert_operator names.index("Generate, privately review, and validate configuration"), :<, names.index("Recheck main and pull request history after generation")
@@ -770,11 +773,34 @@ class BootstrapOrganizationTest < Minitest::Test
     checkout = steps.find { |step| step["name"] == "Check out trusted main workflow" }
     assert_equal "${{ github.sha }}", checkout.fetch("with").fetch("ref")
     assert_equal false, checkout.fetch("with").fetch("persist-credentials")
+    download = steps.find { |step| step["name"] == "Download and verify Octostate" }.fetch("run")
+    cleanup = steps.find { |step| step["name"] == "Remove private runner files" }.fetch("run")
+    assert_includes download, 'octostate_${OCTOSTATE_VERSION}_linux_amd64.tar.gz'
+    assert_includes download, 'releases/download/v${OCTOSTATE_VERSION}/octostate_${OCTOSTATE_VERSION}_linux_amd64.tar.gz'
+    assert_includes download, '"$OCTOSTATE_SHA256"'
+    refute_includes download, "1.3.0"
+    refute_includes download, "bd3c44424194704c9302549959b882fb67a017e194a6b68e1d94e3a8af84c02d"
+    assert_includes cleanup, '"$RUNNER_TEMP/octostate_${OCTOSTATE_VERSION}_linux_amd64.tar.gz"'
+    assert_includes workflow_source, "uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1"
+    assert_includes workflow_source, "uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0"
+    assert_includes workflow_source, "uses: ruby/setup-ruby@d04e0ade5751d863a3a446549819cebffb0a6973 # untagged commit d04e0ad: Add ruby-4.1.0-preview2"
     assert_equal "ruby .github/scripts/bootstrap_organization.rb verify-main", reader_revision_check["run"]
     assert_equal "ruby .github/scripts/bootstrap_organization.rb verify-main", writer_revision_check["run"]
     assert_operator names.index(reader_revision_check["name"]), :<, names.index("Mint read-only organization discovery token")
     assert_operator names.index(writer_revision_check["name"]), :<, names.index("Mint control-repository writer token")
     assert_includes existing_pull_summary["if"], "steps.publish.outputs.state == 'already_open'"
     assert_includes existing_pull_summary.fetch("env").fetch("PULL_REQUEST_URL"), "steps.publish.outputs.pull_request_url"
+  end
+
+  def test_pull_request_body_uses_the_workflow_octostate_version
+    old_version = ENV["OCTOSTATE_VERSION"]
+    ENV.delete("OCTOSTATE_VERSION")
+    assert_equal "1.3.0", BO.send(:octostate_version)
+
+    ENV["OCTOSTATE_VERSION"] = "9.9.9"
+    assert_equal "9.9.9", BO.send(:octostate_version)
+    assert_includes BO.send(:pull_request_body), "Octostate v9.9.9"
+  ensure
+    old_version ? ENV["OCTOSTATE_VERSION"] = old_version : ENV.delete("OCTOSTATE_VERSION")
   end
 end
