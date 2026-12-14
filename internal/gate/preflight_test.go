@@ -137,6 +137,44 @@ func TestVerifyPreflightInstallationRequiresActiveOrganizationAllRepoScope(t *te
 	}
 }
 
+func TestVerifyPreflightInstallationRequiresExplicitUnsuspendedEvidence(t *testing.T) {
+	for name, testCase := range map[string]struct {
+		response   string
+		wantAccept bool
+	}{
+		"explicit null": {
+			response:   `{"account":{"login":"orang-gaboets"},"target_type":"Organization","repository_selection":"all","suspended_at":null}`,
+			wantAccept: true,
+		},
+		"missing field": {
+			response: `{"account":{"login":"orang-gaboets"},"target_type":"Organization","repository_selection":"all"}`,
+		},
+		"malformed boolean": {
+			response: `{"account":{"login":"orang-gaboets"},"target_type":"Organization","repository_selection":"all","suspended_at":false}`,
+		},
+		"malformed object": {
+			response: `{"account":{"login":"orang-gaboets"},"target_type":"Organization","repository_selection":"all","suspended_at":{}}`,
+		},
+		"malformed JSON": {
+			response: `{"account":{"login":"orang-gaboets"},"target_type":"Organization","repository_selection":"all","suspended_at":`,
+		},
+		"non-null timestamp": {
+			response: `{"account":{"login":"orang-gaboets"},"target_type":"Organization","repository_selection":"all","suspended_at":"2026-01-01T00:00:00Z"}`,
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			getenv, client := testPreflightInstallation(t, testCase.response)
+			err := verifyPreflightInstallation(context.Background(), getenv, client, time.Unix(1_700_000_000, 0))
+			if testCase.wantAccept && err != nil {
+				t.Fatalf("verifyPreflightInstallation() rejected an explicitly active installation: %v", err)
+			}
+			if !testCase.wantAccept && err == nil {
+				t.Fatal("verifyPreflightInstallation() accepted an installation without explicit evidence that it is active")
+			}
+		})
+	}
+}
+
 func TestVerifyPreflightInstallationRejectsHTTPBeforeSendingJWT(t *testing.T) {
 	getenv, client := testPreflightInstallationAtURL(t, "", "http://api.github.com")
 	var requests int

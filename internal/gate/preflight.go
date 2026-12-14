@@ -63,8 +63,10 @@ func verifyPreflightInstallation(ctx context.Context, getenv func(string) string
 		return errors.New("preflight installation validation failed")
 	}
 	suspendedAt := strings.TrimSpace(string(installation.SuspendedAt))
+	// GitHub's installation response uses an explicit null for an active installation.
+	// Treat an omitted or malformed field as unverifiable and fail closed.
 	if installation.TargetType != "Organization" || !strings.EqualFold(installation.Account.Login, "orang-gaboets") ||
-		installation.RepositorySelection != "all" || (suspendedAt != "" && suspendedAt != "null") {
+		installation.RepositorySelection != "all" || suspendedAt != "null" {
 		return errors.New("preflight installation validation failed")
 	}
 	return nil
