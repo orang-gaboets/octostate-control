@@ -184,8 +184,8 @@ func TestPublishStatusBindsSuccessfulStatusToFreshCandidateAndRun(t *testing.T) 
 		t.Fatalf("status POST = %#v", post)
 	}
 	targetURL, err := url.Parse(post.body["target_url"])
-	if err != nil || targetURL.Query().Get("octostate_event") == "" {
-		t.Fatalf("status target URL = %q, missing event marker", post.body["target_url"])
+	if err != nil || targetURL.Query().Get("octostate_event") == "" || targetURL.Query().Get("octostate_attempt") != "1" {
+		t.Fatalf("status target URL = %q, missing event marker or current attempt", post.body["target_url"])
 	}
 }
 

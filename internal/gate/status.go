@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -47,6 +48,45 @@ type PullRequestEvent struct {
 
 type EventRepository struct {
 	FullName string `json:"full_name"`
+}
+
+type workflowRunPullRequest struct {
+	Number int      `json:"number"`
+	Base   EventRef `json:"base"`
+	Head   EventRef `json:"head"`
+}
+
+type workflowRunSnapshot struct {
+	ID           int64                    `json:"id"`
+	Path         string                   `json:"path"`
+	Event        string                   `json:"event"`
+	RunAttempt   int                      `json:"run_attempt"`
+	PullRequests []workflowRunPullRequest `json:"pull_requests"`
+}
+
+func currentTrustedRunAttempt(ctx context.Context, api *GitHubAPI, event PullRequestEvent, runID, attempt string) bool {
+	if api == nil || api.repository != expectedRepository || event.Repository.FullName != expectedRepository || event.PullRequest.Number <= 0 ||
+		!positiveDigits(runID) || !positiveDigits(attempt) {
+		return false
+	}
+	var run workflowRunSnapshot
+	path := "/repos/" + expectedRepository + "/actions/runs/" + runID
+	// This repository is public, so authenticate neither the status read nor the run identity check.
+	if err := api.getJSON(ctx, path, nil, &run); err != nil {
+		return false
+	}
+	workflowPath, _, _ := strings.Cut(run.Path, "@")
+	if strconv.FormatInt(run.ID, 10) != runID || run.Event != "pull_request_target" ||
+		workflowPath != ".github/workflows/validate.yml" || strconv.Itoa(run.RunAttempt) != attempt {
+		return false
+	}
+	for _, pr := range run.PullRequests {
+		if pr.Number == event.PullRequest.Number && pr.Base.SHA == event.PullRequest.Base.SHA &&
+			pr.Head.SHA == event.PullRequest.Head.SHA {
+			return true
+		}
+	}
+	return false
 }
 
 func eventMarker(event PullRequestEvent) (string, error) {
@@ -95,10 +135,31 @@ func freshStatusState(statuses []CommitStatus, marker string) (string, bool) {
 	return "", false
 }
 
+func statusRunIdentity(status CommitStatus, marker string) (string, string, bool) {
+	target, err := url.Parse(status.TargetURL)
+	if err != nil || target.Scheme != "https" || target.Host == "" || target.User != nil {
+		return "", "", false
+	}
+	pathPrefix := "/" + expectedRepository + "/actions/runs/"
+	if !strings.HasPrefix(target.Path, pathPrefix) {
+		return "", "", false
+	}
+	runID := strings.TrimPrefix(target.Path, pathPrefix)
+	query := target.Query()
+	markers, hasMarker := query["octostate_event"]
+	attempts, hasAttempt := query["octostate_attempt"]
+	if !positiveDigits(runID) || !hasMarker || len(markers) != 1 || markers[0] != marker ||
+		!hasAttempt || len(attempts) != 1 || !positiveDigits(attempts[0]) {
+		return "", "", false
+	}
+	return runID, attempts[0], true
+}
+
 func WaitForFreshStatus(
 	ctx context.Context,
 	event PullRequestEvent,
 	fetch func(context.Context) ([]CommitStatus, error),
+	verifyRun func(context.Context, PullRequestEvent, string, string) bool,
 	timeout time.Duration,
 	pollInterval time.Duration,
 ) (string, error) {
@@ -106,7 +167,7 @@ func WaitForFreshStatus(
 	if err != nil {
 		return "", err
 	}
-	if fetch == nil || timeout <= 0 || pollInterval <= 0 {
+	if fetch == nil || verifyRun == nil || timeout <= 0 || pollInterval <= 0 {
 		return "", errors.New("invalid status wait configuration")
 	}
 	deadline := time.Now().Add(timeout)
@@ -115,7 +176,19 @@ func WaitForFreshStatus(
 		if fetchErr == nil {
 			state, found := freshStatusState(statuses, marker)
 			if found && state != "pending" {
-				return state, nil
+				for _, status := range statuses {
+					if status.Context != statusContext || status.State == "pending" {
+						continue
+					}
+					runID, attempt, valid := statusRunIdentity(status, marker)
+					if !valid || !verifyRun(ctx, event, runID, attempt) {
+						continue
+					}
+					if status.State == "success" {
+						return "success", nil
+					}
+					return "failure", nil
+				}
 			}
 		}
 		remaining := time.Until(deadline)
@@ -159,8 +232,15 @@ func WaitForGateStatus(ctx context.Context) error {
 	if apiURL == "" {
 		apiURL = "https://api.github.com"
 	}
+	api, err := NewGitHubAPI("", expectedRepository, apiURL)
+	if err != nil {
+		return errors.New("trusted gate status API is unavailable")
+	}
+	api.client.Timeout = statusRequestTimeout
 	state, err := WaitForFreshStatus(ctx, event, func(ctx context.Context) ([]CommitStatus, error) {
-		return FetchStatuses(ctx, apiURL, expectedRepository, sha)
+		return api.fetchStatuses(ctx, sha)
+	}, func(ctx context.Context, event PullRequestEvent, runID, attempt string) bool {
+		return currentTrustedRunAttempt(ctx, api, event, runID, attempt)
 	}, statusWaitTimeout, statusPollInterval)
 	if err != nil || state != "success" {
 		return errors.New("trusted gate status did not pass for this pull request event")

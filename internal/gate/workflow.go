@@ -439,7 +439,10 @@ func publishStatus(ctx context.Context, api *GitHubAPI, state string, candidate 
 	if serverURL == "" {
 		serverURL = "https://github.com"
 	}
-	targetURL := serverURL + "/" + api.repository + "/actions/runs/" + runID + "?" + url.Values{"octostate_event": {marker}}.Encode()
+	targetURL := serverURL + "/" + api.repository + "/actions/runs/" + runID + "?" + url.Values{
+		"octostate_attempt": {runAttempt},
+		"octostate_event":   {marker},
+	}.Encode()
 	statusAPI, err := NewGitHubAPI(token, api.repository, api.baseURL)
 	if err != nil {
 		return errors.New("trusted gate status could not be published")

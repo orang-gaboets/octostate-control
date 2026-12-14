@@ -3,6 +3,7 @@ package gate
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -23,7 +24,7 @@ func TestFetchStatusesDecodesGitHubTopLevelArray(t *testing.T) {
     "id": 123,
     "state": "success",
     "description": "passed",
-    "target_url": "https://github.com/orang-gaboets/octostate-control/actions/runs/123?octostate_event=%s",
+    "target_url": "https://github.com/orang-gaboets/octostate-control/actions/runs/123?octostate_attempt=1&octostate_event=%s",
     "context": "Octostate / configuration gate",
     "created_at": "2026-12-12T08:50:28Z",
     "updated_at": "2026-12-12T08:50:28Z",
@@ -51,6 +52,8 @@ func TestFetchStatusesDecodesGitHubTopLevelArray(t *testing.T) {
 	}
 	state, err := WaitForFreshStatus(context.Background(), event, func(context.Context) ([]CommitStatus, error) {
 		return statuses, nil
+	}, func(_ context.Context, _ PullRequestEvent, runID, attempt string) bool {
+		return runID == "123" && attempt == "1"
 	}, time.Second, time.Millisecond)
 	if err != nil || state != "success" {
 		t.Fatalf("WaitForFreshStatus() = (%q, %v), want event-matched success", state, err)
@@ -135,7 +138,7 @@ func TestWaitForFreshStatusIgnoresOlderEventStatus(t *testing.T) {
 
 	state, err := WaitForFreshStatus(context.Background(), event, func(context.Context) ([]CommitStatus, error) {
 		return []CommitStatus{statusFor("success", olderMarker)}, nil
-	}, 2*time.Millisecond, time.Millisecond)
+	}, currentTestStatusRun, 2*time.Millisecond, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,12 +160,62 @@ func TestWaitForFreshStatusWaitsForCurrentEventFinalStatus(t *testing.T) {
 			return []CommitStatus{statusFor("pending", marker)}, nil
 		}
 		return []CommitStatus{statusFor("success", marker)}, nil
-	}, time.Second, time.Millisecond)
+	}, currentTestStatusRun, time.Second, time.Millisecond)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if state != "success" || calls != 2 {
 		t.Fatalf("WaitForFreshStatus() = (%q, %d fetches), want (success, 2 fetches)", state, calls)
+	}
+}
+
+func TestWaitForFreshStatusRejectsSuccessFromPriorTrustedRunAttempt(t *testing.T) {
+	event := testPREvent()
+	marker, err := eventMarker(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts []string
+	state, err := WaitForFreshStatus(context.Background(), event, func(context.Context) ([]CommitStatus, error) {
+		return []CommitStatus{statusForAttempt("success", marker, "1")}, nil
+	}, func(_ context.Context, _ PullRequestEvent, runID, attempt string) bool {
+		attempts = append(attempts, attempt)
+		return runID == "123" && attempt == "2"
+	}, 2*time.Millisecond, time.Millisecond)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if state != "" || len(attempts) == 0 {
+		t.Fatalf("WaitForFreshStatus() = (%q, attempts %v), want timeout after rejecting old attempt", state, attempts)
+	}
+}
+
+func TestStatusRunIdentityRequiresAnHTTPSCurrentAttemptLink(t *testing.T) {
+	marker, err := eventMarker(testPREvent())
+	if err != nil {
+		t.Fatal(err)
+	}
+	valid := statusFor("success", marker)
+	if runID, attempt, ok := statusRunIdentity(valid, marker); !ok || runID != "123" || attempt != "1" {
+		t.Fatalf("statusRunIdentity() = (%q, %q, %t), want (123, 1, true)", runID, attempt, ok)
+	}
+	tests := map[string]string{
+		"http URL":               strings.Replace(valid.TargetURL, "https://", "http://", 1),
+		"wrong path":             strings.Replace(valid.TargetURL, "/actions/runs/123", "/actions/runs/not-a-run", 1),
+		"missing attempt":        strings.Replace(valid.TargetURL, "octostate_attempt=1&", "", 1),
+		"duplicate attempt":      valid.TargetURL + "&octostate_attempt=1",
+		"wrong event marker":     strings.Replace(valid.TargetURL, marker, strings.Repeat("0", 64), 1),
+		"duplicate event marker": valid.TargetURL + "&octostate_event=" + marker,
+		"target URL user info":   strings.Replace(valid.TargetURL, "https://github.com", "https://user@github.com", 1),
+	}
+	for name, targetURL := range tests {
+		t.Run(name, func(t *testing.T) {
+			status := valid
+			status.TargetURL = targetURL
+			if _, _, ok := statusRunIdentity(status, marker); ok {
+				t.Fatal("statusRunIdentity() accepted an invalid status link")
+			}
+		})
 	}
 }
 
@@ -174,7 +227,7 @@ func TestWaitForFreshStatusReturnsFailureImmediately(t *testing.T) {
 	}
 	state, err := WaitForFreshStatus(context.Background(), event, func(context.Context) ([]CommitStatus, error) {
 		return []CommitStatus{statusFor("failure", marker)}, nil
-	}, time.Second, time.Second)
+	}, currentTestStatusRun, time.Second, time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -196,9 +249,70 @@ func testPREvent() PullRequestEvent {
 }
 
 func statusFor(state, marker string) CommitStatus {
+	return statusForAttempt(state, marker, "1")
+}
+
+func statusForAttempt(state, marker, attempt string) CommitStatus {
 	return CommitStatus{
 		Context:   "Octostate / configuration gate",
 		State:     state,
-		TargetURL: "https://github.com/orang-gaboets/octostate-control/actions/runs/123?octostate_event=" + marker,
+		TargetURL: "https://github.com/orang-gaboets/octostate-control/actions/runs/123?octostate_attempt=" + attempt + "&octostate_event=" + marker,
+	}
+}
+
+func currentTestStatusRun(_ context.Context, _ PullRequestEvent, runID, attempt string) bool {
+	return runID == "123" && attempt == "1"
+}
+
+func TestCurrentTrustedRunAttemptRequiresMatchingCurrentTrustedWorkflow(t *testing.T) {
+	event := testPREvent()
+	event.Repository.FullName = expectedRepository
+	response := map[string]any{
+		"id":          123,
+		"path":        ".github/workflows/validate.yml@refs/heads/main",
+		"event":       "pull_request_target",
+		"run_attempt": 2,
+		"pull_requests": []any{map[string]any{
+			"number": event.PullRequest.Number,
+			"base":   event.PullRequest.Base,
+			"head":   event.PullRequest.Head,
+		}},
+	}
+	encoded, err := json.Marshal(response)
+	if err != nil {
+		t.Fatal(err)
+	}
+	api := testGitHubAPI(t, string(encoded), func(request *http.Request) {
+		if request.URL.Path != "/repos/"+expectedRepository+"/actions/runs/123" {
+			t.Errorf("workflow run request path = %q", request.URL.Path)
+		}
+		if request.Header.Get("Authorization") != "" {
+			t.Errorf("public workflow run lookup sent authorization")
+		}
+	})
+	if !currentTrustedRunAttempt(context.Background(), api, event, "123", "2") {
+		t.Fatal("currentTrustedRunAttempt() rejected the matching trusted run attempt")
+	}
+	for name, change := range map[string]func(map[string]any){
+		"stale attempt":      func(run map[string]any) { run["run_attempt"] = 1 },
+		"untrusted workflow": func(run map[string]any) { run["path"] = ".github/workflows/test-control-repository.yml" },
+		"wrong event":        func(run map[string]any) { run["event"] = "pull_request" },
+		"wrong PR":           func(run map[string]any) { run["pull_requests"] = []any{} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			variant := map[string]any{}
+			for key, value := range response {
+				variant[key] = value
+			}
+			change(variant)
+			data, err := json.Marshal(variant)
+			if err != nil {
+				t.Fatal(err)
+			}
+			api := testGitHubAPI(t, string(data), nil)
+			if currentTrustedRunAttempt(context.Background(), api, event, "123", "2") {
+				t.Fatal("currentTrustedRunAttempt() accepted an untrusted or stale run")
+			}
+		})
 	}
 }
