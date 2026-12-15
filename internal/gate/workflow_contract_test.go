@@ -85,6 +85,44 @@ func TestValidateWorkflowPreservesCredentialAndSummaryBoundaries(t *testing.T) {
 	requireContractContains(t, result, "PENDING_RESULT: ${{ needs.publish-pending.result }}")
 }
 
+func TestValidateWorkflowBindsSuccessfulPhasesToCurrentAttempt(t *testing.T) {
+	root := repositoryRoot(t)
+	source := readContractFile(t, root, ".github/workflows/validate.yml")
+	for _, contract := range []struct {
+		section string
+		text    string
+	}{
+		{"resolve", "run_attempt: ${{ steps.resolve.outputs.run_attempt }}"},
+		{"publish-pending", "run_attempt: ${{ steps.pending.outputs.run_attempt }}"},
+		{"publish-pending", "id: pending"},
+		{"validate", "run_attempt: ${{ steps.validate.outputs.run_attempt }}"},
+		{"preflight", "run_attempt: ${{ steps.preflight.outputs.run_attempt }}"},
+		{"publish-result", "RESOLUTION_RESULT: ${{ needs.resolve.result }}"},
+		{"publish-result", "PENDING_RESULT: ${{ needs.publish-pending.result }}"},
+		{"publish-result", "VALIDATION_JOB_RESULT: ${{ needs.validate.result }}"},
+		{"publish-result", "PREFLIGHT_JOB_RESULT: ${{ needs.preflight.result }}"},
+		{"publish-result", "RESOLUTION_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}"},
+		{"publish-result", "PENDING_ATTEMPT: ${{ needs.publish-pending.outputs.run_attempt }}"},
+		{"publish-result", "VALIDATION_ATTEMPT: ${{ needs.validate.outputs.run_attempt }}"},
+		{"publish-result", "PREFLIGHT_ATTEMPT: ${{ needs.preflight.outputs.run_attempt }}"},
+		{"publish-result", "CURRENT_ATTEMPT: ${{ github.run_attempt }}"},
+	} {
+		requireContractContains(t, contractJob(t, source, contract.section), contract.text)
+	}
+	for _, text := range []string{
+		`"$RESOLUTION_ATTEMPT" != "$CURRENT_ATTEMPT"`,
+		`"$PENDING_ATTEMPT" != "$CURRENT_ATTEMPT"`,
+		`"$VALIDATION_ATTEMPT" != "$CURRENT_ATTEMPT"`,
+		`"$PREFLIGHT_ATTEMPT" != "$CURRENT_ATTEMPT"`,
+		`"$VALIDATION_OUTPUT" != passed`,
+		`"$PREFLIGHT_OUTPUT" != passed`,
+		`"$VALIDATION_RESULT" != skipped`,
+		`"$PREFLIGHT_RESULT" != skipped`,
+	} {
+		requireContractContains(t, contractJob(t, source, "publish-result"), text)
+	}
+}
+
 func TestUnprivilegedWorkflowRunsGoSuiteAndFreshStatusWait(t *testing.T) {
 	root := repositoryRoot(t)
 	source := readContractFile(t, root, ".github/workflows/test-control-repository.yml")
@@ -109,12 +147,16 @@ func TestUnprivilegedWorkflowRunsGoSuiteAndFreshStatusWait(t *testing.T) {
 	requireContractNotContains(t, source, "pull_request_target:")
 	requireContractNotContains(t, source, "python3 -B -m unittest")
 	requireContractContains(t, source, "go test ./...")
+	requireContractContains(t, source, "go vet ./...")
+	requireContractContains(t, source, "go build ./...")
 	requireContractContains(t, source, `go build -o "$RUNNER_TEMP/control-gate" ./cmd/control-gate`)
 	requireContractContains(t, source, `"$RUNNER_TEMP/control-gate" wait-for-gate-status`)
 	requireContractNotContains(t, source, "continue-on-error:")
 	requireContractNotContains(t, source, "|| true")
-	if sourceIndex(source, "go test ./...") > sourceIndex(source, `"$RUNNER_TEMP/control-gate" wait-for-gate-status`) {
-		t.Fatal("status wait runs before the Go tests")
+	for _, command := range []string{"go test ./...", "go vet ./...", "go build ./...", `go build -o "$RUNNER_TEMP/control-gate" ./cmd/control-gate`} {
+		if sourceIndex(source, command) > sourceIndex(source, `"$RUNNER_TEMP/control-gate" wait-for-gate-status`) {
+			t.Errorf("status wait runs before %s", command)
+		}
 	}
 	requireContractContains(t, source, "ruby .github/scripts/test_bootstrap_organization.rb")
 	requireContractContains(t, source, "if [[ -e \"$path\" ]]; then")

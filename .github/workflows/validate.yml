@@ -31,6 +31,7 @@ jobs:
       status_sha: ${{ steps.resolve.outputs.status_sha }}
       config_changed: ${{ steps.resolve.outputs.config_changed }}
       config_blob_sha: ${{ steps.resolve.outputs.config_blob_sha }}
+      run_attempt: ${{ steps.resolve.outputs.run_attempt }}
     steps:
       - name: Check out trusted workflow source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -64,6 +65,8 @@ jobs:
     name: Mark the reviewed revision pending
     needs: resolve
     if: needs.resolve.result == 'success'
+    outputs:
+      run_attempt: ${{ steps.pending.outputs.run_attempt }}
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     environment:
@@ -101,6 +104,7 @@ jobs:
           permission-statuses: write
 
       - name: Publish pending status
+        id: pending
         env:
           GITHUB_REPOSITORY: ${{ github.repository }}
           GITHUB_WORKFLOW_SHA: ${{ github.workflow_sha }}
@@ -130,6 +134,7 @@ jobs:
       pull-requests: read
     outputs:
       result: ${{ steps.validate.outputs.result }}
+      run_attempt: ${{ steps.validate.outputs.run_attempt }}
     steps:
       - name: Check out trusted workflow source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -196,6 +201,7 @@ jobs:
       pull-requests: read
     outputs:
       result: ${{ steps.preflight.outputs.result }}
+      run_attempt: ${{ steps.preflight.outputs.run_attempt }}
     steps:
       - name: Check out trusted workflow source
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
@@ -351,9 +357,15 @@ jobs:
           EXPECTED_CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
           EXPECTED_CONFIG_BLOB_SHA: ${{ needs.resolve.outputs.config_blob_sha }}
           RESOLUTION_RESULT: ${{ needs.resolve.result }}
+          RESOLUTION_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}
           PENDING_RESULT: ${{ needs.publish-pending.result }}
+          PENDING_ATTEMPT: ${{ needs.publish-pending.outputs.run_attempt }}
+          VALIDATION_JOB_RESULT: ${{ needs.validate.result }}
           VALIDATION_RESULT: ${{ needs.validate.outputs.result }}
+          VALIDATION_ATTEMPT: ${{ needs.validate.outputs.run_attempt }}
+          PREFLIGHT_JOB_RESULT: ${{ needs.preflight.result }}
           PREFLIGHT_RESULT: ${{ needs.preflight.outputs.result }}
+          PREFLIGHT_ATTEMPT: ${{ needs.preflight.outputs.run_attempt }}
         run: '"$RUNNER_TEMP/control-gate" publish'
 
       - name: Fail the required gate check unless every required phase passed
@@ -364,10 +376,25 @@ jobs:
           VALIDATION_RESULT: ${{ needs.validate.result }}
           PREFLIGHT_RESULT: ${{ needs.preflight.result }}
           CONFIG_CHANGED: ${{ needs.resolve.outputs.config_changed }}
+          RESOLUTION_ATTEMPT: ${{ needs.resolve.outputs.run_attempt }}
+          PENDING_ATTEMPT: ${{ needs.publish-pending.outputs.run_attempt }}
+          VALIDATION_ATTEMPT: ${{ needs.validate.outputs.run_attempt }}
+          PREFLIGHT_ATTEMPT: ${{ needs.preflight.outputs.run_attempt }}
+          VALIDATION_OUTPUT: ${{ needs.validate.outputs.result }}
+          PREFLIGHT_OUTPUT: ${{ needs.preflight.outputs.result }}
+          CURRENT_ATTEMPT: ${{ github.run_attempt }}
         run: |
-          if [[ "$RESOLUTION_RESULT" != success || "$PENDING_RESULT" != success ]]; then
+          if [[ "$RESOLUTION_RESULT" != success || "$PENDING_RESULT" != success || \
+                "$RESOLUTION_ATTEMPT" != "$CURRENT_ATTEMPT" || "$PENDING_ATTEMPT" != "$CURRENT_ATTEMPT" ]]; then
             exit 1
           fi
-          if [[ "$CONFIG_CHANGED" == true && ( "$VALIDATION_RESULT" != success || "$PREFLIGHT_RESULT" != success ) ]]; then
+          if [[ "$CONFIG_CHANGED" == true && ( "$VALIDATION_RESULT" != success || "$PREFLIGHT_RESULT" != success || \
+                "$VALIDATION_OUTPUT" != passed || "$PREFLIGHT_OUTPUT" != passed || \
+                "$VALIDATION_ATTEMPT" != "$CURRENT_ATTEMPT" || "$PREFLIGHT_ATTEMPT" != "$CURRENT_ATTEMPT" ) ]]; then
+            exit 1
+          fi
+          if [[ "$CONFIG_CHANGED" != true && ( "$VALIDATION_RESULT" != skipped || "$PREFLIGHT_RESULT" != skipped || \
+                -n "$VALIDATION_OUTPUT" || -n "$PREFLIGHT_OUTPUT" || \
+                -n "$VALIDATION_ATTEMPT" || -n "$PREFLIGHT_ATTEMPT" ) ]]; then
             exit 1
           fi

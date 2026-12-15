@@ -10,8 +10,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestRunOctostateUsesReadOnlyArgsAndIsolatesCredentials(t *testing.T) {
@@ -132,31 +134,111 @@ func TestPreflightSummaryRejectsInvalidOrIncompleteCLIOutput(t *testing.T) {
 
 func TestFinalStatusStateRequiresPendingAndAllChangedConfigPhases(t *testing.T) {
 	noop := Candidate{BaseSHA: testBaseSHA, HeadSHA: testHeadSHA, StatusSHA: testMergeSHA}
-	if got := finalStatusState("success", "failure", &noop, "", ""); got != "failure" {
+	current := "1"
+	resolution := phaseResult{job: "success", attempt: current}
+	pending := phaseResult{job: "success", attempt: current}
+	skipped := phaseResult{job: "skipped"}
+	if got := finalStatusState(&noop, current, resolution, phaseResult{job: "failure"}, skipped, skipped); got != "failure" {
 		t.Fatalf("no-op final state = %q, want failure after pending failure", got)
 	}
-	if got := finalStatusState("success", "success", &noop, "", ""); got != "success" {
+	if got := finalStatusState(&noop, current, resolution, pending, skipped, skipped); got != "success" {
 		t.Fatalf("no-op final state = %q, want success", got)
 	}
 	changed := Candidate{BaseSHA: testBaseSHA, HeadSHA: testHeadSHA, StatusSHA: testMergeSHA, ConfigBlobSHA: testNewBlobSHA, ConfigChanged: true}
-	if got := finalStatusState("success", "success", &changed, "passed", "passed"); got != "success" {
+	passed := phaseResult{job: "success", output: "passed", attempt: current}
+	if got := finalStatusState(&changed, current, resolution, pending, passed, passed); got != "success" {
 		t.Fatalf("changed final state = %q, want success", got)
 	}
-	for _, failedPhase := range []string{"resolution", "pending", "validation", "preflight"} {
-		resolution, pending, validation, preflight := "success", "success", "passed", "passed"
-		switch failedPhase {
-		case "resolution":
-			resolution = "failure"
-		case "pending":
-			pending = "failure"
-		case "validation":
-			validation = "failed"
-		case "preflight":
-			preflight = "failed"
-		}
-		if got := finalStatusState(resolution, pending, &changed, validation, preflight); got != "failure" {
-			t.Errorf("final state with failed %s = %q, want failure", failedPhase, got)
-		}
+	if got := finalStatusState(nil, current, resolution, pending, passed, passed); got != "failure" {
+		t.Errorf("final state with missing candidate = %q, want failure", got)
+	}
+	if got := finalStatusState(&changed, "0", resolution, pending, passed, passed); got != "failure" {
+		t.Errorf("final state with invalid attempt = %q, want failure", got)
+	}
+}
+
+func TestCandidateOutputsIncludeProducingAttempt(t *testing.T) {
+	candidate := Candidate{BaseSHA: testBaseSHA, HeadSHA: testHeadSHA, StatusSHA: testMergeSHA}
+	outputs := candidateOutputs(candidate, "3")
+	if outputs["run_attempt"] != "3" {
+		t.Fatalf("resolver attempt output = %q, want 3", outputs["run_attempt"])
+	}
+}
+
+func TestWritePhaseResultIncludesProducingAttempt(t *testing.T) {
+	for _, result := range []string{"passed", "failed"} {
+		t.Run(result, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "output")
+			getenv := mapGetenv(map[string]string{"GITHUB_OUTPUT": path, "GITHUB_RUN_ATTEMPT": "3"})
+			if err := writePhaseResult(getenv, result); err != nil {
+				t.Fatalf("writePhaseResult() error = %v", err)
+			}
+			data, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			outputs := make(map[string]string)
+			for _, line := range strings.Split(strings.TrimSpace(string(data)), "\n") {
+				name, value, ok := strings.Cut(line, "=")
+				if !ok {
+					t.Fatalf("malformed phase output line %q", line)
+				}
+				outputs[name] = value
+			}
+			if outputs["result"] != result || outputs["run_attempt"] != "3" || len(outputs) != 2 {
+				t.Fatalf("phase outputs = %#v, want result %q and attempt 3", outputs, result)
+			}
+		})
+	}
+}
+
+func TestPendingCommandExportsAttemptAfterPublishing(t *testing.T) {
+	event := testCandidateEvent()
+	event.PullRequest.MergeCommitSHA = testMergeSHA
+	eventData, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventPath := filepath.Join(t.TempDir(), "event.json")
+	if err := os.WriteFile(eventPath, eventData, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	outputPath := filepath.Join(t.TempDir(), "output")
+	client, post := statusTestClient(t, testCurrentPR(), "in_progress", 2)
+	values := map[string]string{
+		"GITHUB_EVENT_NAME":        "pull_request_target",
+		"GITHUB_EVENT_ACTION":      event.Action,
+		"GITHUB_EVENT_PATH":        eventPath,
+		"GITHUB_REPOSITORY":        expectedRepository,
+		"GITHUB_WORKFLOW_SHA":      testBaseSHA,
+		"GITHUB_RUN_ID":            "123",
+		"GITHUB_RUN_ATTEMPT":       "2",
+		"GITHUB_SERVER_URL":        "https://github.com",
+		"GITHUB_OUTPUT":            outputPath,
+		"GH_TOKEN":                 "read-token",
+		"OCTOSTATE_STATUS_TOKEN":   "status-token",
+		"EXPECTED_BASE_SHA":        testBaseSHA,
+		"EXPECTED_HEAD_SHA":        testHeadSHA,
+		"EXPECTED_STATUS_SHA":      testMergeSHA,
+		"EXPECTED_CONFIG_CHANGED":  "true",
+		"EXPECTED_CONFIG_BLOB_SHA": testNewBlobSHA,
+	}
+	if err := runWithDependencies([]string{"pending"}, mapGetenv(values), runDependencies{
+		client: client,
+		runner: &fakeCommandRunner{},
+		now:    time.Now,
+	}); err != nil {
+		t.Fatalf("pending command error = %v", err)
+	}
+	if post.body["state"] != "pending" {
+		t.Fatalf("published status = %q, want pending", post.body["state"])
+	}
+	output, err := os.ReadFile(outputPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(output), "run_attempt=2\n") {
+		t.Fatalf("pending step output = %q, want current attempt 2", output)
 	}
 }
 
@@ -319,6 +401,10 @@ type capturedStatus struct {
 }
 
 func statusTestClient(t *testing.T, currentPR PullRequestSnapshot, runStatus string, runAttempt int) (*http.Client, *capturedStatus) {
+	return statusTestClientForConfig(t, currentPR, runStatus, runAttempt, true)
+}
+
+func statusTestClientForConfig(t *testing.T, currentPR PullRequestSnapshot, runStatus string, runAttempt int, configChanged bool) (*http.Client, *capturedStatus) {
 	t.Helper()
 	post := &capturedStatus{}
 	return &http.Client{Transport: roundTripFunc(func(request *http.Request) (*http.Response, error) {
@@ -336,7 +422,11 @@ func statusTestClient(t *testing.T, currentPR PullRequestSnapshot, runStatus str
 		case request.URL.Path == "/repos/"+expectedRepository+"/git/trees/"+testBaseTreeSHA:
 			body = jsonString(t, testConfigTree(""))
 		case request.URL.Path == "/repos/"+expectedRepository+"/git/trees/"+testMergeTreeSHA:
-			body = jsonString(t, testConfigTree(testNewBlobSHA))
+			blobSHA := testNewBlobSHA
+			if !configChanged {
+				blobSHA = ""
+			}
+			body = jsonString(t, testConfigTree(blobSHA))
 		case request.Method == http.MethodPost && strings.Contains(request.URL.Path, "/statuses/"):
 			post.path = request.URL.Path
 			post.authorization = request.Header.Get("Authorization")
@@ -418,4 +508,380 @@ func environmentMap(environment []string) map[string]string {
 		}
 	}
 	return values
+}
+
+func TestPublishRequiresSuccessfulCurrentAttemptJobResults(t *testing.T) {
+	tests := []publishStatusTestCase{
+		{
+			name:              "changed config succeeds when every phase passed in current attempt",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "success",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "success",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "success",
+		},
+		{
+			name:           "resolution failure cannot publish success",
+			configChanged:  true,
+			currentAttempt: "1",
+			resolutionJob:  "failure",
+			pendingJob:     "skipped",
+			validationJob:  "skipped",
+			preflightJob:   "skipped",
+			want:           "failure",
+		},
+		{
+			name:              "resolution cancellation cannot publish success",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "cancelled",
+			pendingJob:        "skipped",
+			resolutionAttempt: "1",
+			validationJob:     "skipped",
+			preflightJob:      "skipped",
+			want:              "failure",
+		},
+		{
+			name:              "resolution skip cannot publish success",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "skipped",
+			pendingJob:        "skipped",
+			resolutionAttempt: "1",
+			validationJob:     "skipped",
+			preflightJob:      "skipped",
+			want:              "failure",
+		},
+		{
+			name:              "pending cancellation cannot publish success",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "cancelled",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "skipped",
+			preflightJob:      "skipped",
+			want:              "failure",
+		},
+		{
+			name:              "pending skip cannot publish success",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "skipped",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "skipped",
+			preflightJob:      "skipped",
+			want:              "failure",
+		},
+		{
+			name:              "pending failure cannot publish success",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "failure",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "success",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "success",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "missing resolver attempt cannot publish success",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			pendingAttempt:    "1",
+			validationJob:     "success",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "success",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "validation failure overrides stale passed output",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "failure",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "success",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "validation job success with failed step output cannot publish success",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "success",
+			validationOutput:  "failed",
+			validationAttempt: "1",
+			preflightJob:      "success",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "validation cancellation overrides stale passed output",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "cancelled",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "success",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "validation skip overrides stale passed output",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "skipped",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "success",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "preflight failure overrides stale passed output",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "success",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "failure",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "preflight job success with failed step output cannot publish success",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "success",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "success",
+			preflightOutput:   "failed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "preflight cancellation overrides stale passed output",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "success",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "cancelled",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "preflight skip overrides stale passed output",
+			configChanged:     true,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "success",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "skipped",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "partial changed-config rerun cannot reuse prior phase attempts",
+			configChanged:     true,
+			currentAttempt:    "2",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "2",
+			pendingAttempt:    "2",
+			validationJob:     "success",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "success",
+			preflightOutput:   "passed",
+			preflightAttempt:  "1",
+			want:              "failure",
+		},
+		{
+			name:              "unrelated no-op succeeds with current resolver and pending and intentional skips",
+			configChanged:     false,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "skipped",
+			preflightJob:      "skipped",
+			want:              "success",
+		},
+		{
+			name:              "partial no-op rerun cannot reuse prior resolver and pending outputs",
+			configChanged:     false,
+			currentAttempt:    "2",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "skipped",
+			preflightJob:      "skipped",
+			want:              "failure",
+		},
+		{
+			name:              "no-op rejects unexpected validation success",
+			configChanged:     false,
+			currentAttempt:    "1",
+			resolutionJob:     "success",
+			pendingJob:        "success",
+			resolutionAttempt: "1",
+			pendingAttempt:    "1",
+			validationJob:     "success",
+			validationOutput:  "passed",
+			validationAttempt: "1",
+			preflightJob:      "skipped",
+			want:              "failure",
+		},
+	}
+
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := publishStatusForTest(t, test)
+			if got != test.want {
+				t.Fatalf("published status = %q, want %q", got, test.want)
+			}
+		})
+	}
+}
+
+type publishStatusTestCase struct {
+	name              string
+	configChanged     bool
+	currentAttempt    string
+	resolutionJob     string
+	pendingJob        string
+	resolutionAttempt string
+	pendingAttempt    string
+	validationJob     string
+	validationOutput  string
+	validationAttempt string
+	preflightJob      string
+	preflightOutput   string
+	preflightAttempt  string
+	want              string
+}
+
+func publishStatusForTest(t *testing.T, test publishStatusTestCase) string {
+	t.Helper()
+	event := testCandidateEvent()
+	event.PullRequest.MergeCommitSHA = testMergeSHA
+	eventJSON, err := json.Marshal(event)
+	if err != nil {
+		t.Fatal(err)
+	}
+	eventPath := filepath.Join(t.TempDir(), "event.json")
+	if err := os.WriteFile(eventPath, eventJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	runAttempt := test.currentAttempt
+	apiAttempt := 1
+	if runAttempt == "2" {
+		apiAttempt = 2
+	}
+	client, post := statusTestClientForConfig(t, testCurrentPR(), "in_progress", apiAttempt, test.configChanged)
+	expectedBlob := testNewBlobSHA
+	if !test.configChanged {
+		expectedBlob = "none"
+	}
+	values := map[string]string{
+		"GITHUB_EVENT_NAME":        "pull_request_target",
+		"GITHUB_EVENT_ACTION":      event.Action,
+		"GITHUB_EVENT_PATH":        eventPath,
+		"GITHUB_REPOSITORY":        expectedRepository,
+		"GITHUB_WORKFLOW_SHA":      testBaseSHA,
+		"GITHUB_RUN_ID":            "123",
+		"GITHUB_RUN_ATTEMPT":       runAttempt,
+		"GITHUB_SERVER_URL":        "https://github.com",
+		"GH_TOKEN":                 "read-token",
+		"OCTOSTATE_STATUS_TOKEN":   "status-token",
+		"EXPECTED_BASE_SHA":        testBaseSHA,
+		"EXPECTED_HEAD_SHA":        testHeadSHA,
+		"EXPECTED_STATUS_SHA":      testMergeSHA,
+		"EXPECTED_CONFIG_CHANGED":  strconv.FormatBool(test.configChanged),
+		"EXPECTED_CONFIG_BLOB_SHA": expectedBlob,
+		"RESOLUTION_RESULT":        test.resolutionJob,
+		"RESOLUTION_ATTEMPT":       test.resolutionAttempt,
+		"PENDING_RESULT":           test.pendingJob,
+		"PENDING_ATTEMPT":          test.pendingAttempt,
+		"VALIDATION_JOB_RESULT":    test.validationJob,
+		"VALIDATION_RESULT":        test.validationOutput,
+		"VALIDATION_ATTEMPT":       test.validationAttempt,
+		"PREFLIGHT_JOB_RESULT":     test.preflightJob,
+		"PREFLIGHT_RESULT":         test.preflightOutput,
+		"PREFLIGHT_ATTEMPT":        test.preflightAttempt,
+	}
+	err = runWithDependencies([]string{"publish"}, mapGetenv(values), runDependencies{
+		client: client,
+		runner: &fakeCommandRunner{},
+		now:    time.Now,
+	})
+	if err != nil {
+		t.Fatalf("publish command error = %v", err)
+	}
+	return post.body["state"]
 }

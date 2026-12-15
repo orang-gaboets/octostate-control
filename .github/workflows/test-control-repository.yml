@@ -33,6 +33,12 @@ jobs:
       - name: Run Go unit tests
         run: go test ./...
 
+      - name: Run Go vet
+        run: go vet ./...
+
+      - name: Build Go packages
+        run: go build ./...
+
       - name: Build gate helper
         run: go build -o "$RUNNER_TEMP/control-gate" ./cmd/control-gate
 

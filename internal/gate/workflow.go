@@ -88,32 +88,32 @@ func runWithDependencies(args []string, getenv func(string) string, dependencies
 		if err != nil {
 			return errors.New("trusted gate operation failed")
 		}
-		return writeOutputs(getenv("GITHUB_OUTPUT"), candidateOutputs(candidate))
+		return writeOutputs(getenv("GITHUB_OUTPUT"), candidateOutputs(candidate, getenv("GITHUB_RUN_ATTEMPT")))
 	}
 	if command == "validate" || command == "preflight" {
 		if command == "preflight" {
 			if err := verifyPreflightInstallation(ctx, getenv, dependencies.client, dependencies.now()); err != nil {
-				_ = writeOutputs(getenv("GITHUB_OUTPUT"), map[string]string{"result": "failed"})
+				_ = writePhaseResult(getenv, "failed")
 				return err
 			}
 		}
 		event, candidate, err := loadExpectedCandidate(ctx, api, getenv)
 		if err != nil {
-			_ = writeOutputs(getenv("GITHUB_OUTPUT"), map[string]string{"result": "failed"})
+			_ = writePhaseResult(getenv, "failed")
 			return err
 		}
 		summary, err := runOctostate(ctx, api, event, getenv("GITHUB_WORKFLOW_SHA"), candidate, command, getenv("OCTOSTATE_GITHUB_TOKEN"), dependencies.runner, getenv, os.Environ())
 		if err != nil {
-			_ = writeOutputs(getenv("GITHUB_OUTPUT"), map[string]string{"result": "failed"})
+			_ = writePhaseResult(getenv, "failed")
 			return err
 		}
 		if summary != "" {
 			if err := writeStepSummary(getenv("GITHUB_STEP_SUMMARY"), summary); err != nil {
-				_ = writeOutputs(getenv("GITHUB_OUTPUT"), map[string]string{"result": "failed"})
+				_ = writePhaseResult(getenv, "failed")
 				return err
 			}
 		}
-		return writeOutputs(getenv("GITHUB_OUTPUT"), map[string]string{"result": "passed"})
+		return writePhaseResult(getenv, "passed")
 	}
 
 	event, err := readWorkflowEvent(getenv)
@@ -125,7 +125,10 @@ func runWithDependencies(args []string, getenv func(string) string, dependencies
 		if err != nil {
 			return err
 		}
-		return publishStatus(ctx, api, "pending", &candidate, event, getenv)
+		if err := publishStatus(ctx, api, "pending", &candidate, event, getenv); err != nil {
+			return err
+		}
+		return writeOutputs(getenv("GITHUB_OUTPUT"), map[string]string{"run_attempt": getenv("GITHUB_RUN_ATTEMPT")})
 	}
 
 	var candidate *Candidate
@@ -135,12 +138,11 @@ func runWithDependencies(args []string, getenv func(string) string, dependencies
 			candidate = &expected
 		}
 	}
-	state := finalStatusState(
-		getenv("RESOLUTION_RESULT"),
-		getenv("PENDING_RESULT"),
-		candidate,
-		getenv("VALIDATION_RESULT"),
-		getenv("PREFLIGHT_RESULT"),
+	state := finalStatusState(candidate, getenv("GITHUB_RUN_ATTEMPT"),
+		phaseResult{job: getenv("RESOLUTION_RESULT"), attempt: getenv("RESOLUTION_ATTEMPT")},
+		phaseResult{job: getenv("PENDING_RESULT"), attempt: getenv("PENDING_ATTEMPT")},
+		phaseResult{job: getenv("VALIDATION_JOB_RESULT"), output: getenv("VALIDATION_RESULT"), attempt: getenv("VALIDATION_ATTEMPT")},
+		phaseResult{job: getenv("PREFLIGHT_JOB_RESULT"), output: getenv("PREFLIGHT_RESULT"), attempt: getenv("PREFLIGHT_ATTEMPT")},
 	)
 	return publishStatus(ctx, api, state, candidate, event, getenv)
 }
@@ -305,17 +307,35 @@ func preflightSummary(output []byte) (string, error) {
 	return "## Read-only preflight summary\n\nThe preflight passed. This workflow summary omits live organization resource and action details.", nil
 }
 
-func finalStatusState(resolutionResult, pendingResult string, candidate *Candidate, validationResult, preflightResult string) string {
-	if resolutionResult != "success" || pendingResult != "success" || candidate == nil {
+type phaseResult struct {
+	job     string
+	output  string
+	attempt string
+}
+
+func finalStatusState(candidate *Candidate, currentAttempt string, resolution, pending, validation, preflight phaseResult) string {
+	if !positiveDigits(currentAttempt) || candidate == nil || !phaseSucceeded(resolution, currentAttempt) || !phaseSucceeded(pending, currentAttempt) {
 		return "failure"
 	}
-	if !candidate.ConfigChanged || (validationResult == "passed" && preflightResult == "passed") {
+	if !candidate.ConfigChanged && validation.job == "skipped" && validation.output == "" && validation.attempt == "" &&
+		preflight.job == "skipped" && preflight.output == "" && preflight.attempt == "" {
+		return "success"
+	}
+	if candidate.ConfigChanged && phasePassed(validation, currentAttempt) && phasePassed(preflight, currentAttempt) {
 		return "success"
 	}
 	return "failure"
 }
 
-func candidateOutputs(candidate Candidate) map[string]string {
+func phaseSucceeded(result phaseResult, currentAttempt string) bool {
+	return result.job == "success" && result.attempt == currentAttempt
+}
+
+func phasePassed(result phaseResult, currentAttempt string) bool {
+	return phaseSucceeded(result, currentAttempt) && result.output == "passed"
+}
+
+func candidateOutputs(candidate Candidate, runAttempt string) map[string]string {
 	blobSHA := candidate.ConfigBlobSHA
 	if blobSHA == "" {
 		blobSHA = "none"
@@ -326,7 +346,18 @@ func candidateOutputs(candidate Candidate) map[string]string {
 		"status_sha":      candidate.StatusSHA,
 		"config_changed":  strconv.FormatBool(candidate.ConfigChanged),
 		"config_blob_sha": blobSHA,
+		"run_attempt":     runAttempt,
 	}
+}
+
+func writePhaseResult(getenv func(string) string, result string) error {
+	if getenv == nil {
+		return errors.New("GitHub output is unavailable")
+	}
+	return writeOutputs(getenv("GITHUB_OUTPUT"), map[string]string{
+		"result":      result,
+		"run_attempt": getenv("GITHUB_RUN_ATTEMPT"),
+	})
 }
 
 func writeOutputs(path string, values map[string]string) error {
